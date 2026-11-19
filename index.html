@@ -2608,10 +2608,10 @@ function tabCorrigir(a) {
     <div class="drop card" id="drop">
       <div class="drop-ic">📷</div>
       <h3>Fotografe ou envie as folhas preenchidas</h3>
-      <p class="muted">${folhaNoCabecalho(a) ? 'Fotografe a 1ª página do caderno, de frente e com boa luz, mostrando o quadro de respostas inteiro.' : 'Folha inteira na foto, de frente, sobre uma superfície escura e com boa luz.'} Pode enviar várias de uma vez.</p>
+      <p class="muted">${folhaNoCabecalho(a) ? 'Fotografe a 1ª página do caderno, de frente e com boa luz, mostrando o quadro de respostas inteiro.' : 'Folha inteira na foto, de frente, sobre uma superfície escura e com boa luz.'} Pode enviar várias de uma vez — inclusive um <b>PDF escaneado</b> com todas as folhas (uma por página).</p>
       <div class="row center">
         <label class="btn primary big">Tirar foto<input type="file" accept="image/*" capture="environment" id="in-cam" hidden></label>
-        <label class="btn big">Escolher imagens<input type="file" accept="image/*" multiple id="in-files" hidden></label>
+        <label class="btn big">Escolher imagens ou PDF<input type="file" accept="image/*,application/pdf,.pdf" multiple id="in-files" hidden></label>
       </div>
     </div>
     <div class="card grade-card">
@@ -2978,7 +2978,43 @@ const Fotos = {
 };
 
 // ---------- leitura de imagens ----------
+// ---------- PDF escaneado: cada página vira uma folha ----------
+const PDFJS_URL = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+const PDFJS_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+let _pdfjsP = null;
+function carregarPdfJs() {
+  if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  if (!_pdfjsP) _pdfjsP = new Promise((res, rej) => {
+    const sc = document.createElement('script'); sc.src = PDFJS_URL;
+    sc.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER; res(window.pdfjsLib); };
+    sc.onerror = () => { _pdfjsP = null; rej(new Error('pdfjs')); };
+    document.head.appendChild(sc);
+  });
+  return _pdfjsP;
+}
+const ehPdf = f => f && (f.type === 'application/pdf' || /\.pdf$/i.test(f.name || ''));
+async function paginasDoPdf(file) {
+  const lib = await carregarPdfJs();
+  const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  return Array.from({ length: doc.numPages }, (_, i) => ({ pdfDoc: doc, n: i + 1, nome: file.name || 'arquivo.pdf', ehPagina: true }));
+}
+async function renderPagina(pg, maxDim) {
+  maxDim = maxDim || 1800;
+  const p = await pg.pdfDoc.getPage(pg.n);
+  const v1 = p.getViewport({ scale: 1 });
+  const sc = Math.min(maxDim / Math.max(v1.width, v1.height), 6);
+  const vp = p.getViewport({ scale: sc });
+  const c = document.createElement('canvas');
+  c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  await p.render({ canvasContext: ctx, viewport: vp }).promise;
+  p.cleanup();
+  c.reduzida = maxDim < 3200;
+  return c;
+}
 async function loadImage(file, maxDim) {
+  if (file && file.ehPagina) return renderPagina(file, maxDim);
   const url = URL.createObjectURL(file);
   try {
     const img = new Image();
@@ -3037,14 +3073,29 @@ async function lerFoto(a, file) {
   return { canvas, r };
 }
 async function processFiles(a, files) {
-  const items = [...files].map(f => ({ id: uid('q'), avalId: a.id, nome: f.name || 'foto', file: f, status: 'proc' }));
-  S.queue.unshift(...items.reverse());
-  items.reverse();
+  // PDFs viram uma entrada por página
+  let fontes = [];
+  const pdfs = [...files].filter(ehPdf);
+  if (pdfs.length) toast('Abrindo o PDF…');
+  for (const f of files) {
+    if (!ehPdf(f)) { fontes.push({ nome: f.name || 'foto', file: f }); continue; }
+    try {
+      const pgs = await paginasDoPdf(f);
+      pgs.forEach(pg => fontes.push({ nome: (f.name || 'PDF') + ' — pág. ' + pg.n + '/' + pgs.length, file: pg, pdf: true }));
+    } catch (e) { toast('Não consegui abrir o PDF "' + (f.name || '') + '". Confira se o arquivo não está protegido ou corrompido.', true); }
+  }
+  if (!fontes.length) return;
+  const cab = folhaNoCabecalho(a);
+  let puladas = 0;
+  const items = fontes.map(x => ({ id: uid('q'), avalId: a.id, nome: x.nome, file: x.file, pdf: !!x.pdf, status: 'proc' }));
+  if (pdfs.length) S.queue.unshift(...items); // PDF: páginas na ordem do arquivo
+  else { S.queue.unshift(...items.reverse()); items.reverse(); }
   render();
   for (const it of items) {
     await new Promise(r => setTimeout(r, 30));
     try {
       const { canvas, r } = await lerFoto(a, it.file);
+      if (!r.ok && it.pdf && cab && !r.desalinhada) { puladas++; S.queue = S.queue.filter(x => x !== it); renderQueue(a); continue; }
       if (!r.ok) { it.status = 'erro'; it.erro = r.error; it.thumb = overlay(canvas, a, null, null, 420); delete it.file; renderQueue(a); continue; }
       it.canvas = canvas; it.read = r;
       it.numero = r.numero;
@@ -3057,10 +3108,13 @@ async function processFiles(a, files) {
       delete it.file;
       if (it.numero != null && it.rec.versao != null) commitItem(a, it);
     } catch (e) {
-      it.status = 'erro'; it.erro = 'Não consegui abrir esta imagem.'; delete it.file;
+      it.status = 'erro'; it.erro = it.pdf ? 'Não consegui ler esta página do PDF.' : 'Não consegui abrir esta imagem.'; delete it.file;
     }
     renderQueue(a);
   }
+  if (puladas) toast(puladas + ' página(s) do PDF sem quadro de respostas foram ignoradas (só a 1ª página de cada caderno tem o quadro).');
+  const ok = items.filter(x => x.status === 'ok').length, err = items.filter(x => x.status === 'erro').length;
+  if (pdfs.length && (ok || err)) toast(ok + ' folha(s) lida(s)' + (err ? ' · ' + err + ' com problema — confira na lista' : '') + '.', !!err);
 }
 function commitItem(a, it) {
   const res = resDoc(a.id);
@@ -3193,7 +3247,7 @@ function bindView() {
   if (drop) {
     drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
     drop.ondragleave = () => drop.classList.remove('over');
-    drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); const a = Store.get(S.route.slice(5)); const fs = [...e.dataTransfer.files].filter(f => f.type.startsWith('image/')); if (a && fs.length) processFiles(a, fs); };
+    drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); const a = Store.get(S.route.slice(5)); const fs = [...e.dataTransfer.files].filter(f => f.type.startsWith('image/') || ehPdf(f)); if (a && fs.length) processFiles(a, fs); };
   }
 }
 
@@ -3618,6 +3672,8 @@ async function gerarPdf(a) {
       const versao = isBanco(a) ? i : a.versoes > 1 ? (o.versoes === 'alternar' ? i % a.versoes : o.versoes === 'sorteio' ? Math.floor(Math.random() * a.versoes) : null) : null;
       return { titulo: a.titulo, info, nome: x.nome, numero: x.n, turmaNome: t ? t.nome : '', versao, codigo: codigoCopia(a, isBanco(a) || a.versoes > 1 ? versao : 0, i) };
     });
+    // as folhas por aluno também criam versões (uma por aluno): registra para a correção aceitá-las
+    if (isBanco(a) && (a.ultimasVersoes || 0) < sheets.length) { a.ultimasVersoes = sheets.length; const d = Store.get(a.id); if (d) Store.put(a.id, Object.assign({}, d, { ultimasVersoes: sheets.length, codigo: a.codigo })); }
   } else {
     sheets = Array.from({ length: o.copias }, () => ({ titulo: a.titulo, info, nome: '', numero: null, versao: null, turmaNome: t ? t.nome : '', codigo: isBanco(a) || a.versoes > 1 ? a.codigo : a.codigo + '.0' }));
   }
