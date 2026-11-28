@@ -285,6 +285,35 @@ input[type=checkbox],input[type=radio]{width:auto;margin:0 6px 0 0;accent-color:
 .me-chip[hidden]{display:none}
 .drive-chip{margin-left:auto;display:flex;align-items:center;gap:6px;padding:5px 10px;border-radius:20px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit;font-weight:500;font-size:13.5px;cursor:pointer;max-width:200px;flex:none}
 .drive-chip[hidden]{display:none}
+body.modo-aluno .main-nav,body.modo-aluno #me-chip,body.modo-aluno #drive-chip{display:none!important}
+body.modo-aluno .logo{pointer-events:none}
+.aluno-box{max-width:440px;margin:40px auto}
+.aluno-box h1{margin:0 0 6px}
+.al-form{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+.al-form input{flex:1 1 180px;font:600 20px/1.2 'JetBrains Mono',monospace;letter-spacing:2px;text-transform:uppercase;padding:10px 12px}
+.aluno-top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:16px}
+.aluno-top h1{margin:2px 0 4px}
+.linkish{background:none;border:0;padding:0;color:var(--muted);font:inherit;cursor:pointer}
+.al-lista{display:grid;gap:10px}
+.al-prova{display:flex;justify-content:space-between;align-items:center;gap:12px;text-align:left;font:inherit;color:inherit;cursor:pointer;width:100%}
+.al-prova>div:first-child{display:flex;flex-direction:column;gap:3px}
+.al-nota{white-space:nowrap}.al-nota b{font-size:24px}.al-nota span{color:var(--muted);margin-left:4px}
+.al-qs{display:grid;gap:12px;margin-top:12px}
+.al-qh{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.al-pts{margin-left:auto;font-weight:600;white-space:nowrap}
+.al-st{font-size:12.5px;font-weight:600;padding:2px 8px;border-radius:10px;background:var(--soft);color:var(--muted)}
+.al-st.ok{background:#dcfce7;color:#166534}.al-st.bad{background:#fee2e2;color:#991b1b}.al-st.mid{background:var(--amber-bg);color:#7a5414}
+.al-alts{list-style:none;padding:0;margin:8px 0 0}
+.al-alts li{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap;padding:5px 9px;border-radius:8px;margin:3px 0;border:1px solid transparent}
+.al-alts li.certa{background:#dcfce7;border-color:#bbf7d0}
+.al-alts li.errou{background:#fee2e2;border-color:#fecaca}
+.al-alts li em{margin-left:auto;font-size:12px;font-style:normal;font-weight:600;color:#991b1b}
+.al-alts li em.c{color:#166534}
+.al-alts li em+em{margin-left:10px}
+.al-alts li.certa.marcou em:not(.c){color:#166534}
+.al-vf td.ok{color:#166534;font-weight:600}.al-vf td.bad{color:#991b1b;font-weight:600}
+.al-resp{margin:8px 0 0}
+
 .drive-chip span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .drive-chip[data-st=ok]{color:#0b4d42;border-color:#c7e3d9}
 .drive-chip[data-st=reconectar],.drive-chip[data-st=erro]{color:#7a5414;background:var(--amber-bg);border-color:#f1dfb8}
@@ -1675,7 +1704,11 @@ const Store = {
 // ===== Sincronização com o Google Drive (pasta oculta do app; não enxerga os outros arquivos do Drive) =====
 const Drive = {
   CLIENT_ID: '932861912293-cp0iph9674gela1koo9ndp3ojc1r478h.apps.googleusercontent.com',
-  SCOPE: 'https://www.googleapis.com/auth/drive.appdata',
+  // chave de API (pública, restrita ao site): usada só para os alunos lerem as correções publicadas
+  API_KEY: 'AIzaSyAL7Tv6o1SYdmMErKb3yKiackXtMPVfo4I',
+  SC_APP: 'https://www.googleapis.com/auth/drive.appdata',
+  SC_ARQ: 'https://www.googleapis.com/auth/drive.file',
+  get SCOPE() { return this.SC_APP + ' ' + this.SC_ARQ; },
   NOME: 'gabaritador-dados.json',
   F: 'https://www.googleapis.com/drive/v3/files',
   U: 'https://www.googleapis.com/upload/drive/v3/files',
@@ -1698,7 +1731,7 @@ const Drive = {
     if (!this.ativo()) return;
     try {
       const t = JSON.parse(sessionStorage.getItem('gabaritador:gtoken') || 'null');
-      if (t && t.exp > Date.now()) { this.token = t.token; this.exp = t.exp; }
+      if (t && t.exp > Date.now()) { this.token = t.token; this.exp = t.exp; this.arq = !!t.arq; }
     } catch (e) { }
     if (this.token) this.sincronizar();
     else this.set('reconectar', 'Clique em “Reconectar” para continuar sincronizando com o Google Drive.');
@@ -1715,7 +1748,7 @@ const Drive = {
       document.head.appendChild(s);
     });
   },
-  async pedirToken() {
+  async pedirToken(forcar) {
     await this.carregarGis();
     return new Promise((res, rej) => {
       const c = this.cfg;
@@ -1724,14 +1757,15 @@ const Drive = {
         login_hint: c && c.email || undefined,
         callback: r => {
           if (!r || r.error) return rej(new Error(r && r.error_description || r && r.error || 'login cancelado'));
-          if (!google.accounts.oauth2.hasGrantedAllScopes(r, this.SCOPE)) return rej(new Error('Permissão de acesso ao Drive não concedida.'));
+          if (!google.accounts.oauth2.hasGrantedAllScopes(r, this.SC_APP)) return rej(new Error('Permissão de acesso ao Drive não concedida.'));
           this.token = r.access_token; this.exp = Date.now() + (Number(r.expires_in || 3600) - 120) * 1000;
-          try { sessionStorage.setItem('gabaritador:gtoken', JSON.stringify({ token: this.token, exp: this.exp })); } catch (e) { }
+          this.arq = google.accounts.oauth2.hasGrantedAllScopes(r, this.SC_ARQ);
+          try { sessionStorage.setItem('gabaritador:gtoken', JSON.stringify({ token: this.token, exp: this.exp, arq: this.arq })); } catch (e) { }
           res();
         },
         error_callback: e => rej(new Error(e && e.type === 'popup_closed' ? 'Janela de login fechada.' : e && e.type === 'popup_failed_to_open' ? 'O navegador bloqueou a janela de login. Permita pop-ups para este site.' : 'Falha no login do Google.'))
       });
-      tc.requestAccessToken({ prompt: c && c.email ? '' : 'consent' });
+      tc.requestAccessToken({ prompt: forcar || !(c && c.email) ? 'consent' : '' });
     });
   },
   async api(url, opts = {}) {
@@ -1765,6 +1799,36 @@ const Drive = {
     this.token = null; try { sessionStorage.removeItem('gabaritador:gtoken'); } catch (e) { }
     await Store.salvarMeta({ drive: Object.assign({}, this.cfg, { ativo: false }) });
     this.set('off');
+  },
+  // ---------- arquivos públicos (correções para os alunos), na pasta "Gabaritador – correções publicadas" do Drive ----------
+  async acessoPublicar() {
+    if (!this.disponivel()) throw new Error('Abra o site pelo endereço do GitHub Pages para publicar.');
+    if (!this.ativo()) throw new Error('Conecte o Google Drive primeiro (botão no topo da página).');
+    if (!this.token || Date.now() > this.exp || !this.arq) {
+      await this.pedirToken(!this.arq);
+      if (!this.arq) throw new Error('Para publicar, autorize o Gabaritador a criar arquivos no seu Drive.');
+      if (this.estado === 'reconectar') this.sincronizar();
+    }
+  },
+  async garantirPasta(id) {
+    if (id) { try { const j = await (await this.api(this.F + '/' + id + '?fields=id,trashed')).json(); if (!j.trashed) return id; } catch (e) { if (e.auth || e.status !== 404) throw e; } }
+    const j = await (await this.api(this.F + '?fields=id', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Gabaritador – correções publicadas (não apague)', mimeType: 'application/vnd.google-apps.folder' }) })).json();
+    return j.id;
+  },
+  async enviarPublico(id, nome, pasta, corpo) {
+    if (id) {
+      try { await this.api(this.U + '/' + id + '?uploadType=media&fields=id', { method: 'PATCH', headers: { 'Content-Type': 'text/plain' }, body: corpo }); return id; }
+      catch (e) { if (e.auth || e.status !== 404) throw e; }
+    }
+    const b = 'gab' + Math.random().toString(36).slice(2);
+    const meta = { name: nome, parents: [pasta], mimeType: 'text/plain' };
+    const multi = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: text/plain\r\n\r\n${corpo}\r\n--${b}--`;
+    const j = await (await this.api(this.U + '?uploadType=multipart&fields=id', { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body: multi })).json();
+    await this.api(this.F + '/' + j.id + '/permissions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role: 'reader', type: 'anyone' }) });
+    return j.id;
+  },
+  async apagarArquivo(id) {
+    try { await this.api(this.F + '/' + id, { method: 'DELETE' }); } catch (e) { if (e.auth || e.status !== 404) throw e; }
   },
   agendar() {
     if (!this.ativo() || !this.token) return;
@@ -2605,6 +2669,7 @@ function grade(aval, rec) {
 // ---------- rotas ----------
 function go(r) { if (location.hash !== '#' + r) location.hash = r; else { S.route = r; render(); } }
 window.addEventListener('hashchange', async () => {
+  if (document.body.classList.contains('modo-aluno')) return;
   if (S.dirty && !(await ask('Há alterações não salvas. Sair mesmo assim?', 'Sair sem salvar'))) { history.replaceState(null, '', '#' + S.route); return; }
   S.dirty = false; S.draft = null; S.pf = null;
   S.route = location.hash.slice(1) || 'inicio';
@@ -3129,6 +3194,7 @@ function tabResultados(a, res) {
         ${!al.length ? '<div class="row"><button class="btn sm ghost" data-act="lancar" data-n="">+ Lançar manualmente</button></div>' : ''}
       </div>
       <div>
+        ${Notas.cartao(a)}
         <div class="card"><h3>Distribuição das notas</h3>
           <div class="hist">${hist.map((c, i) => `<div><i style="height:${100 * c / hmax}%"></i><span>${c || ''}</span><small>${fmt(tot * i / 10)}</small></div>`).join('')}</div></div>
         ${cartaoAssuntos(a, porQ)}
@@ -3673,6 +3739,7 @@ async function act(name, b, e) {
       break;
     }
     case 'grade-sem': abrirGrade(a, null, null); break;
+    case 'pub-publicar': case 'pub-despublicar': case 'pub-link': case 'pub-codigos': if (a) await Notas.acao(name, a); break;
     case 'drive-conectar': if (Drive.estado === 'erro') Drive.sincronizar(true); else Drive.conectar(); break;
     case 'exportar': {
       const dados = { app: 'gabaritador', versao: 1, exportado: new Date().toISOString(), docs: Object.fromEntries(Store.docs) };
@@ -3995,9 +4062,346 @@ async function gerarPdf(a) {
   const m = $('#pdf-msg'); if (m) m.textContent = ok ? sheets.length + ' folha(s) geradas.' : '';
 }
 
+// ===== Correção individual para os alunos =====
+// O professor publica, no próprio Google Drive, arquivos públicos porém CRIPTOGRAFADOS:
+//  - índice: para cada código de aluno, a lista das provas dele (respostas, gabarito, pontos), cifrada com uma chave derivada do código;
+//  - um arquivo por prova com os enunciados, cifrado com uma chave aleatória que só aparece dentro das entradas dos alunos.
+// Sem o código, ninguém consegue ler nada; com o código, o aluno vê apenas a própria correção.
+const ALFA_COD = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const Cripto = {
+  it: 60000,
+  te: new TextEncoder(), td: new TextDecoder(),
+  b64(buf) { const b = new Uint8Array(buf); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); },
+  unb64(s) { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; },
+  aleatorio(n) { return crypto.getRandomValues(new Uint8Array(n)); },
+  async hash(txt) { return [...new Uint8Array(await crypto.subtle.digest('SHA-256', this.te.encode(txt)))].map(x => x.toString(16).padStart(2, '0')).join(''); },
+  _cache: new Map(),
+  async chaveDoCodigo(cod, sal, it) {
+    const k = cod + '|' + sal + '|' + it;
+    if (this._cache.has(k)) return this._cache.get(k);
+    const base = await crypto.subtle.importKey('raw', this.te.encode(cod), 'PBKDF2', false, ['deriveKey']);
+    const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: this.te.encode(sal), iterations: it, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    this._cache.set(k, key);
+    return key;
+  },
+  async chaveBruta(b64) { return crypto.subtle.importKey('raw', this.unb64(b64), 'AES-GCM', false, ['encrypt', 'decrypt']); },
+  async cifrar(key, obj) {
+    const iv = this.aleatorio(12);
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, this.te.encode(JSON.stringify(obj)));
+    return this.b64(iv) + '.' + this.b64(ct);
+  },
+  async decifrar(key, s) {
+    const [iv, ct] = String(s).split('.');
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: this.unb64(iv) }, key, this.unb64(ct));
+    return JSON.parse(this.td.decode(pt));
+  }
+};
+const normCod = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const fmtCod = c => c ? c.slice(0, 4) + '-' + c.slice(4) : '';
+const normNome = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+function novoCodigo() { const r = Cripto.aleatorio(8); return [...r].map(x => ALFA_COD[x % ALFA_COD.length]).join(''); }
+
+const Notas = {
+  // códigos: por turma (ligados ao nome, valem para todas as provas da turma) ou, sem turma, por prova e nº de chamada
+  docCodigos() { return Store.get('codigos') || { kind: 'codigos', t: {}, a: {} }; },
+  codigo(a, n, criar, D) {
+    const own = !D; D = D || this.docCodigos(); D.t = D.t || {}; D.a = D.a || {};
+    const t = a.turmaId && Store.get(a.turmaId), al = t && t.alunos.find(x => x.n === +n);
+    const g = al ? (D.t[t.id] = D.t[t.id] || {}) : (D.a[a.id] = D.a[a.id] || {});
+    const ch = al ? normNome(al.nome) : String(n);
+    if (!g[ch] && criar) { g[ch] = novoCodigo(); D._mudou = true; if (own) Store.put('codigos', D); }
+    return g[ch] || null;
+  },
+  pub() { return Store.get('publicacao') || { kind: 'publicacao' }; },
+  link(cod) { const p = this.pub(); return p.indice ? location.origin + location.pathname + '#notas/' + p.indice + (cod ? '/' + cod : '') : ''; },
+  numeros(a) { return Object.keys(resDoc(a.id).alunos).map(Number).sort((x, y) => x - y); },
+  desatualizada(a) { return !!a.pub && Object.values(resDoc(a.id).alunos).some(r => (r.at || 0) > a.pub.em) || !!a.pub && (a.atualizada || 0) > a.pub.em; },
+
+  conteudoProva(a) {
+    if (!isBanco(a)) return { qs: null };
+    return {
+      qs: a.itens.map(it => {
+        const q = Store.get(it.qid) || {};
+        const o = { tipo: formaDe(q).tipo, enunciado: q.enunciado || '' };
+        if (q.img && imgSegura(q.img)) { o.img = q.img; o.imgLarg = q.imgLarg; }
+        if (o.tipo === 'obj') o.alternativas = q.alternativas || [];
+        if (o.tipo === 'vf') o.itens = (q.itens || []).map(x => ({ t: x.t || '' }));
+        return o;
+      })
+    };
+  },
+  entrada(a, n) {
+    const rec = resDoc(a.id).alunos[n], g = grade(a, rec), v = rec.versao == null ? 0 : rec.versao, E = linhasDe(a), A = rec.answers || [];
+    const t = a.turmaId && Store.get(a.turmaId);
+    return {
+      f: a.pub.f, k: a.pub.k, id: a.id, t: a.titulo || 'Avaliação', d: a.disciplina || '', dt: a.data || '', tu: t ? t.nome : '',
+      v: multiVersao(a) ? vlabel(a, v) : null, pts: g.pts, tot: totalPts(a), ac: g.acertos, nObj: g.nObj, pend: g.pendDis,
+      q: a.questoes.map((_, i) => {
+        const s = slot(a, v, i), d = g.det[i], m = A[E.ini[i]] || [];
+        return {
+          ii: isBanco(a) ? s.item : null, tipo: s.tipo, st: d.st, p: d.p, peso: s.peso, anul: !!s.anulada, perm: s.perm || null,
+          m: s.tipo === 'obj' ? m : null, resp: respTexto(a, rec, E, i),
+          key: s.tipo === 'num' ? (s.key ? fmtDig(s.key, s.dec) : '') : s.tipo === 'dis' ? '' : s.key, as: assuntoDe(a, s.item)
+        };
+      })
+    };
+  },
+  async montarIndice(prog) {
+    const P = this.pub(), cfg = Store.get('cfg') || {}, D = this.docCodigos();
+    const grupos = new Map();
+    avals().filter(a => a.pub).forEach(a => this.numeros(a).forEach(n => {
+      const c = this.codigo(a, n, true, D);
+      const g = grupos.get(c) || { nome: nomeAluno(a, n), provas: [] };
+      g.provas.push(this.entrada(a, n)); grupos.set(c, g);
+    }));
+    if (D._mudou) { delete D._mudou; Store.put('codigos', D); }
+    const alunos = {}; let k = 0;
+    for (const [c, g] of grupos) {
+      g.provas.sort((x, y) => String(y.dt).localeCompare(String(x.dt)));
+      const key = await Cripto.chaveDoCodigo(c, P.sal, Cripto.it);
+      alunos[(await Cripto.hash(P.sal + ':' + c)).slice(0, 24)] = await Cripto.cifrar(key, g);
+      if (prog && ++k % 10 === 0) prog(k, grupos.size);
+    }
+    return { app: 'gabaritador-notas', v: 1, sal: P.sal, it: Cripto.it, prof: cfg.professor || '', inst: cfg.instituicao || '', atualizado: new Date().toISOString(), alunos };
+  },
+  async publicar(a, msg) {
+    msg = msg || (() => { });
+    await Drive.acessoPublicar();
+    const P = Object.assign({ kind: 'publicacao' }, this.pub());
+    if (!P.sal) P.sal = Cripto.b64(Cripto.aleatorio(16));
+    if (a) {
+      msg('Enviando as questões…');
+      const pub = Object.assign({}, a.pub || {});
+      if (!pub.k) pub.k = Cripto.b64(Cripto.aleatorio(32));
+      const corpo = await Cripto.cifrar(await Cripto.chaveBruta(pub.k), this.conteudoProva(a));
+      P.pasta = await Drive.garantirPasta(P.pasta);
+      pub.f = await Drive.enviarPublico(pub.f, 'prova-' + slug(a.titulo || a.id) + '.gab', P.pasta, corpo);
+      pub.em = Date.now();
+      const atual = Store.get(a.id); atual.pub = pub; a.pub = pub; Store.put(a.id, atual);
+    }
+    msg('Preparando as correções de cada aluno…');
+    Store.put('publicacao', P);
+    const ind = await this.montarIndice((k, n) => msg(`Preparando as correções (${k} de ${n})…`));
+    msg('Enviando…');
+    P.pasta = await Drive.garantirPasta(P.pasta);
+    P.indice = await Drive.enviarPublico(P.indice, 'indice-notas.gab', P.pasta, JSON.stringify(ind));
+    P.em = Date.now();
+    Store.put('publicacao', P);
+  },
+  async despublicar(a) {
+    await Drive.acessoPublicar();
+    const f = a.pub && a.pub.f;
+    const atual = Store.get(a.id); delete atual.pub; delete a.pub; Store.put(a.id, atual);
+    if (f) await Drive.apagarArquivo(f);
+    await this.publicar(null);
+  },
+
+  // ---------- tela do professor (aba Resultados) ----------
+  cartao(a) {
+    const n = this.numeros(a).length;
+    let corpo;
+    if (!Drive.disponivel()) corpo = '<p class="muted small">Disponível com o site aberto pelo endereço do GitHub Pages e conectado ao Google Drive.</p>';
+    else if (!Drive.ativo()) corpo = '<p class="muted small">Primeiro conecte o Google Drive (botão no topo da página).</p>';
+    else if (!a.pub) corpo = `<p class="muted small">Cada aluno digita um código pessoal e vê a própria nota, as questões da versão dele, o que marcou e a resposta certa. Os dados ficam no seu Google Drive, criptografados: sem o código, ninguém consegue lê-los.</p>
+      <div class="row"><button class="btn sm primary" data-act="pub-publicar"${n ? '' : ' disabled'}>Publicar para os alunos</button></div>`;
+    else corpo = `<p class="small">${this.desatualizada(a) ? '<span class="warn">Há correções feitas depois da publicação.</span> Clique em <b>Atualizar</b> para os alunos verem a versão atual.' : 'Publicado em ' + new Date(a.pub.em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) + '.'}</p>
+      <div class="row"><button class="btn sm${this.desatualizada(a) ? ' primary' : ''}" data-act="pub-publicar">Atualizar</button><button class="btn sm" data-act="pub-codigos">Códigos dos alunos (PDF)</button><button class="btn sm" data-act="pub-link">Copiar link</button><button class="btn sm ghost danger-t" data-act="pub-despublicar">Despublicar</button></div>`;
+    const semChave = Drive.disponivel() && !Drive.API_KEY ? '<p class="warn small">Falta configurar a chave de API do Google (Drive.API_KEY) para os alunos conseguirem abrir.</p>' : '';
+    return `<div class="card"><h3>Correção individual para os alunos</h3>${corpo}${semChave}<p class="muted small" id="pub-msg"></p></div>`;
+  },
+  async acao(nome, a) {
+    const msg = t => { const el = $('#pub-msg'); if (el) el.textContent = t; };
+    try {
+      if (nome === 'pub-publicar') {
+        if (!this.numeros(a).length) { toast('Ainda não há correções nesta avaliação.', true); return; }
+        await this.publicar(a, msg); msg(''); render();
+        toast('Publicado. Entregue a cada aluno o código dele (botão “Códigos dos alunos”).');
+      } else if (nome === 'pub-despublicar') {
+        if (!(await ask('Os alunos deixarão de ver esta avaliação. Continuar?', 'Despublicar'))) return;
+        msg('Removendo…'); await this.despublicar(a); msg(''); render(); toast('Avaliação despublicada.');
+      } else if (nome === 'pub-link') {
+        const l = this.link(); if (!l) return;
+        try { await navigator.clipboard.writeText(l); toast('Link copiado. Envie para a turma; cada aluno usa o próprio código.'); }
+        catch (e) { modal(`<h3>Link para os alunos</h3><p class="muted small">Copie e envie para a turma:</p><input readonly value="${esc(l)}" onclick="this.select()"><div class="row end"><button class="btn" data-close>Fechar</button></div>`); }
+      } else if (nome === 'pub-codigos') {
+        if (!window.jspdf) { toast('O gerador de PDF ainda está carregando.', true); return; }
+        await carregarQr();
+        const doc = this.pdfCodigos(window.jspdf.jsPDF, a);
+        await baixar('codigos-' + slug(a.titulo || 'prova') + '.pdf', doc.output('arraybuffer'));
+      }
+    } catch (e) {
+      console.warn(e); msg('');
+      toast(e.message || 'Não foi possível concluir.', true);
+    }
+  },
+  // tiras recortáveis: nome, código e QR code com o link direto
+  pdfCodigos(jsPDF, a) {
+    const D = this.docCodigos();
+    const t = a.turmaId && Store.get(a.turmaId);
+    const nums = [...new Set([...alunosDe(a).map(x => x.n), ...this.numeros(a)])].sort((x, y) => x - y);
+    const itens = nums.map(n => ({ n, nome: nomeAluno(a, n), cod: this.codigo(a, n, true, D) }));
+    if (D._mudou) { delete D._mudou; Store.put('codigos', D); }
+    const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+    registerFonts(doc);
+    const tx = (s, x, y, size, st) => { doc.setFontSize(size); let cx = x; for (const p of fontPieces(String(s))) { doc.setFont(p.fb ? 'DV' : 'LS', p.fb ? 'normal' : st || 'normal'); doc.text(p.t, cx, y); cx += doc.getTextWidth(p.t); } };
+    const corte = (s, size, w) => { s = String(s || ''); while (s && segWidth(doc, { t: s }, size) > w) s = s.slice(0, -1); return s; };
+    const W = 95, H = 54, X = [10, 105], Y0 = 12, porPag = 10;
+    const base = this.link();
+    itens.forEach((it, k) => {
+      if (k && k % porPag === 0) doc.addPage();
+      const x = X[k % 2], y = Y0 + Math.floor((k % porPag) / 2) * H;
+      doc.setDrawColor(170); doc.setLineDashPattern([1.2, 1.2], 0); doc.rect(x, y, W, H); doc.setLineDashPattern([], 0);
+      tx('Sua correção individual', x + 4, y + 7, 8.5, 'normal');
+      tx(corte(String(it.n).padStart(2, '0') + ' · ' + it.nome, 12.5, 56), x + 4, y + 14, 11, 'bold');
+      doc.setTextColor(90); tx(corte(t ? t.nome : a.titulo || '', 8.5, 58), x + 4, y + 19.5, 8.5, 'normal'); doc.setTextColor(0);
+      tx('Código', x + 4, y + 29, 8.5, 'normal');
+      doc.setFont('courier', 'bold'); doc.setFontSize(17); doc.text(fmtCod(it.cod), x + 4, y + 37);
+      doc.setTextColor(90);
+      tx('Aponte a câmera para o QR code ou abra', x + 4, y + 44, 7.5, 'normal');
+      tx('o link da turma e digite o código.', x + 4, y + 48, 7.5, 'normal');
+      doc.setTextColor(0);
+      if (base && window.qrcode) {
+        const qr = qrcode(0, 'M'); qr.addData(this.link(it.cod)); qr.make();
+        const nm = qr.getModuleCount(), lado = 28, c = lado / nm, qx = x + W - lado - 4, qy = y + 12;
+        doc.setFillColor(0);
+        for (let r = 0; r < nm; r++) for (let col = 0; col < nm; col++) if (qr.isDark(r, col)) doc.rect(qx + col * c, qy + r * c, c + 0.02, c + 0.02, 'F');
+      }
+    });
+    return doc;
+  },
+
+  // ---------- página do aluno (#notas/<índice>[/<código>]) ----------
+  ST: { certa: 'Certa', errada: 'Errada', branco: 'Em branco', mult: 'Mais de uma marcada', incompleta: 'Incompleta', anulada: 'Anulada', parcial: 'Parcialmente certa', dis: 'Discursiva corrigida' },
+  async baixarPublico(id) {
+    if (!Drive.API_KEY) throw new Error('O site ainda não foi configurado para mostrar as correções. Avise o professor.');
+    const r = await fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(id) + '?alt=media&key=' + Drive.API_KEY);
+    if (r.status === 404 || r.status === 403) throw new Error('Não encontrei as correções deste link. Confira o link com o professor.');
+    if (!r.ok) throw new Error('Não foi possível carregar as correções agora (erro ' + r.status + '). Tente de novo em instantes.');
+    return r.text();
+  },
+  async iniciarAluno() {
+    document.body.classList.add('modo-aluno');
+    const [, ind, cod] = location.hash.slice(1).split('/');
+    this.A = { ind, dados: null, provas: {} };
+    document.title = 'Minha correção — Gabaritador';
+    this.telaCodigo(cod ? normCod(cod) : '', '');
+    if (cod) this.entrar(normCod(cod));
+  },
+  telaCodigo(cod, erro, carregando) {
+    const sem = !this.A.ind;
+    $('#main').innerHTML = `<div class="aluno-box card">
+      <h1>Ver minha correção</h1>
+      ${sem ? '<p class="warn">Este link está incompleto. Peça ao professor o link da turma.</p>' : `
+      <p class="muted">Digite o código que o professor entregou para você.</p>
+      <form id="al-form" class="al-form"><input id="al-cod" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD-1234" maxlength="12" value="${esc(fmtCod(cod))}">
+      <button class="btn primary" type="submit"${carregando ? ' disabled' : ''}>${carregando ? 'Abrindo…' : 'Ver correção'}</button></form>
+      ${erro ? `<p class="warn">${esc(erro)}</p>` : ''}`}</div>`;
+    const f = $('#al-form');
+    if (f) f.onsubmit = e => { e.preventDefault(); const c = normCod($('#al-cod').value); if (c.length !== 8) { this.telaCodigo(c, 'O código tem 8 letras e números (ex.: ABCD-1234).'); return; } this.entrar(c); };
+  },
+  async entrar(cod) {
+    this.telaCodigo(cod, '', true);
+    try {
+      if (!this.A.dados) this.A.dados = JSON.parse(await this.baixarPublico(this.A.ind));
+      const I = this.A.dados;
+      if (!I || I.app !== 'gabaritador-notas') throw new Error('Este link não é de correções do Gabaritador.');
+      const ct = I.alunos[(await Cripto.hash(I.sal + ':' + cod)).slice(0, 24)];
+      if (!ct) { this.telaCodigo(cod, 'Código não encontrado. Confira as letras e números; se estiver certo, talvez o professor ainda não tenha publicado a sua prova.'); return; }
+      this.A.eu = await Cripto.decifrar(await Cripto.chaveDoCodigo(cod, I.sal, I.it), ct);
+      this.A.cod = cod;
+      history.replaceState(null, '', '#notas/' + this.A.ind);
+      this.telaLista();
+    } catch (e) { console.warn(e); this.telaCodigo(cod, e.message || 'Não foi possível abrir.'); }
+  },
+  telaLista() {
+    const eu = this.A.eu, I = this.A.dados;
+    if (eu.provas.length === 1) return this.telaProva(0);
+    $('#main').innerHTML = `<div class="aluno-top"><div><h1>${esc(eu.nome)}</h1><p class="muted">${esc([I.inst, I.prof].filter(Boolean).join(' · '))}</p></div><button class="btn sm ghost" data-al="sair">Sair</button></div>
+      <div class="al-lista">${eu.provas.map((p, i) => `<button class="card al-prova" data-al="prova" data-i="${i}">
+        <div><b>${esc(p.t)}</b><span class="muted small">${esc([p.d, p.tu, p.dt && fmtData(p.dt)].filter(Boolean).join(' · '))}</span></div>
+        <div class="al-nota"><b>${fmt(p.pts)}</b><span>/ ${fmt2(p.tot)}</span></div></button>`).join('')}</div>`;
+    this.ligar();
+  },
+  async telaProva(i) {
+    const eu = this.A.eu, p = eu.provas[i], I = this.A.dados;
+    $('#main').innerHTML = '<div class="loading-page">Carregando a prova…</div>';
+    let C = this.A.provas[p.f];
+    if (!C && p.f) {
+      try { C = this.A.provas[p.f] = await Cripto.decifrar(await Cripto.chaveBruta(p.k), await this.baixarPublico(p.f)); }
+      catch (e) { console.warn(e); C = { qs: null, erro: true }; }
+    }
+    C = C || { qs: null };
+    const cor = st => st === 'certa' || st === 'anulada' || st === 'dis' ? 'ok' : st === 'parcial' ? 'mid' : st === 'branco' ? 'neutro' : 'bad';
+    const assuntos = {};
+    p.q.forEach(q => { if (!q.as || q.anul || q.tipo === 'dis' && q.st !== 'dis') return; const o = assuntos[q.as] || (assuntos[q.as] = { s: 0, t: 0 }); o.s += q.p; o.t += q.peso; });
+    const listaAs = Object.entries(assuntos).filter(([, o]) => o.t > 0).map(([nome, o]) => ({ nome, pct: o.s / o.t })).sort((x, y) => x.pct - y.pct);
+    const questao = (q, i) => {
+      const Q = C.qs && q.ii != null ? C.qs[q.ii] : null;
+      let corpo = '';
+      if (Q) {
+        corpo += `<div class="qp-en">${richHTML(Q.enunciado || '')}</div>`;
+        if (Q.img && imgSegura(Q.img)) corpo += `<div class="qp-img"><img src="${esc(imgSegura(Q.img))}" style="width:${+Q.imgLarg || 60}%" alt=""></div>`;
+      }
+      if (q.tipo === 'obj' && Q && Q.alternativas) {
+        const perm = q.perm || Q.alternativas.map((_, j) => j);
+        corpo += `<ol class="al-alts">${perm.map((o, j) => {
+          const L = LETRAS[j], marcou = (q.m || []).includes(j), certa = (q.key || '').includes(L);
+          return `<li class="${certa ? 'certa' : ''}${marcou ? ' marcou' : ''}${marcou && !certa ? ' errou' : ''}"><b>${L})</b><span>${richHTML(Q.alternativas[o] || '')}</span>${marcou ? '<em>sua resposta</em>' : ''}${certa ? '<em class="c">resposta certa</em>' : ''}</li>`;
+        }).join('')}</ol>`;
+      } else if (q.tipo === 'vf' && Q && Q.itens) {
+        const perm = q.perm || Q.itens.map((_, j) => j);
+        corpo += `<table class="tbl al-vf"><thead><tr><th></th><th>Item</th><th>Você</th><th>Certo</th></tr></thead><tbody>${perm.map((o, j) => {
+          const r = (q.resp || '')[j] || '-', c = (q.key || '')[j] || '';
+          return `<tr><td><b>${SUBL[j]})</b></td><td>${richHTML((Q.itens[o] || {}).t || '')}</td><td class="${r === c ? 'ok' : 'bad'}">${r === '-' ? '—' : r === '*' ? 'dupla' : r}</td><td>${c}</td></tr>`;
+        }).join('')}</tbody></table>`;
+      } else if (q.tipo === 'dis') {
+        corpo += `<p class="al-resp">${q.st === 'dis' ? `Nota da questão: <b>${fmt(q.p, 2)}</b> de ${fmt2(q.peso)}` : 'Ainda sem nota.'}</p>`;
+      } else {
+        const resp = q.resp ? (q.tipo === 'obj' ? q.resp.split('').join(', ') : q.resp) : '—';
+        corpo += `<p class="al-resp">Sua resposta: <b>${esc(resp)}</b> · Resposta certa: <b>${esc(q.tipo === 'obj' ? (q.key || '—').split('').join(' ou ') : q.key || '—')}</b></p>`;
+      }
+      return `<div class="card al-q"><div class="al-qh"><b>Questão ${i + 1}</b>${q.as ? `<span class="chip">${esc(q.as)}</span>` : ''}<span class="al-st ${cor(q.st)}">${q.anul ? 'Anulada' : q.tipo === 'dis' ? (q.st === 'dis' ? 'Discursiva' : 'Sem nota') : this.ST[q.st] || q.st}</span><span class="al-pts">${fmt(q.p, 2)} / ${fmt2(q.peso)}</span></div>
+        <div class="qprev">${corpo}</div></div>`;
+    };
+    $('#main').innerHTML = `<div class="aluno-top"><div>${eu.provas.length > 1 ? '<button class="back linkish" data-al="lista">← Minhas avaliações</button>' : ''}<h1>${esc(p.t)}</h1>
+        <p class="muted">${esc([eu.nome, p.d, p.tu, p.dt && fmtData(p.dt), p.v != null ? 'versão ' + p.v : ''].filter(Boolean).join(' · '))}</p></div>
+        <button class="btn sm ghost" data-al="sair">Sair</button></div>
+      <div class="stats">
+        <div class="card stat"><small>Nota</small><b>${fmt(p.pts)}<span>/${fmt2(p.tot)}</span></b></div>
+        <div class="card stat"><small>Objetivas certas</small><b>${p.ac}<span>/${p.nObj}</span></b></div>
+        ${p.pend ? `<div class="card stat"><small>Discursivas sem nota</small><b>${p.pend}</b></div>` : ''}
+      </div>
+      ${listaAs.length ? `<div class="card"><h3>Seu desempenho por assunto</h3><div class="abars">${listaAs.map(x => `<div class="ab"><span title="${esc(x.nome)}">${esc(x.nome)}</span><div><i class="${x.pct < 0.4 ? 'lo' : x.pct < 0.7 ? 'mid' : 'hi'}" style="width:${100 * x.pct}%"></i></div><b>${Math.round(100 * x.pct)}%</b></div>`).join('')}</div></div>` : ''}
+      ${C.erro ? '<p class="warn">Não consegui carregar os enunciados desta prova; abaixo estão suas respostas e o gabarito.</p>' : ''}
+      ${!C.qs && !C.erro ? '<p class="muted small">A numeração é a da sua folha de respostas.</p>' : ''}
+      <div class="al-qs">${p.q.map(questao).join('')}</div>`;
+    this.ligar();
+    window.scrollTo(0, 0);
+  },
+  ligar() {
+    $('#main').onclick = e => {
+      const b = e.target.closest('[data-al]'); if (!b) return;
+      if (b.dataset.al === 'prova') this.telaProva(+b.dataset.i);
+      else if (b.dataset.al === 'lista') this.telaLista();
+      else if (b.dataset.al === 'sair') { this.A.eu = null; this.A.cod = null; this.telaCodigo('', ''); }
+    };
+  }
+};
+let _qrP = null;
+function carregarQr() {
+  if (window.qrcode) return Promise.resolve();
+  return _qrP || (_qrP = new Promise(res => {
+    const s = document.createElement('script');
+    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js';
+    s.onload = res; s.onerror = () => { _qrP = null; res(); };
+    document.head.appendChild(s);
+  }));
+}
+
 // ---------- início ----------
-Store.onChange = () => { if (!S.dirty) render(); };
+Store.onChange = () => { if (!S.dirty && !document.body.classList.contains('modo-aluno')) render(); };
 (async () => {
+  if (/^#notas(\/|$)/.test(location.hash)) { Notas.iniciarAluno(); window.addEventListener('hashchange', () => location.reload()); return; }
   $('#main').innerHTML = '<div class="loading-page">Carregando…</div>';
   await Promise.all([Store.init(), Escola.init()]);
   $('#drive-chip').onclick = () => Drive.clique();
