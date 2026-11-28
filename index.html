@@ -283,6 +283,12 @@ input[type=checkbox],input[type=radio]{width:auto;margin:0 6px 0 0;accent-color:
 
 .me-chip{margin-left:auto;display:flex;align-items:center;gap:8px;padding:4px 10px 4px 4px;border-radius:20px;text-decoration:none;color:var(--ink);font-weight:500;font-size:14px;border:1px solid transparent;max-width:220px}
 .me-chip[hidden]{display:none}
+.drive-chip{margin-left:auto;display:flex;align-items:center;gap:6px;padding:5px 10px;border-radius:20px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit;font-weight:500;font-size:13.5px;cursor:pointer;max-width:200px;flex:none}
+.drive-chip[hidden]{display:none}
+.drive-chip span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.drive-chip[data-st=ok]{color:#0b4d42;border-color:#c7e3d9}
+.drive-chip[data-st=reconectar],.drive-chip[data-st=erro]{color:#7a5414;background:var(--amber-bg);border-color:#f1dfb8}
+.drive-chip:not([hidden])+.me-chip{margin-left:0}
 .me-chip:hover,.me-chip.on{background:var(--card);border-color:var(--line)}
 .me-chip img{width:28px;height:28px;border-radius:50%;flex:none;object-fit:cover}
 .me-chip span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -294,7 +300,7 @@ input[type=checkbox],input[type=radio]{width:auto;margin:0 6px 0 0;accent-color:
 .filters{flex-wrap:wrap}
 .tbl.profs td{vertical-align:top}
 .tbl.profs .chip{display:inline-block;margin:1px 0}
-@media (max-width:700px){.me-chip span{display:none}.me-chip{padding:3px;flex:none}.top-in{gap:6px;padding:10px 10px}nav.main-nav{overflow-x:auto;min-width:0;flex:1 1 auto;scrollbar-width:none}nav.main-nav a{padding:6px 6px;white-space:nowrap;font-size:13.5px}.logo span{display:none}.filters input{flex:1 1 100%}.filters select{flex:1 1 40%;min-width:0}}
+@media (max-width:700px){.me-chip span,.drive-chip span{display:none}.drive-chip{padding:6px}.me-chip{padding:3px;flex:none}.top-in{gap:6px;padding:10px 10px}nav.main-nav{overflow-x:auto;min-width:0;flex:1 1 auto;scrollbar-width:none}nav.main-nav a{padding:6px 6px;white-space:nowrap;font-size:13.5px}.logo span{display:none}.filters input{flex:1 1 100%}.filters select{flex:1 1 40%;min-width:0}}
 .vf-row{align-items:center}
 .vfl{font-weight:600;color:var(--muted);width:18px;text-align:right;flex:none}
 .vfb{flex:none;width:36px;height:36px;border-radius:50%;border:1.5px solid;font:700 14px Inter,sans-serif;cursor:pointer;color:#fff}
@@ -322,6 +328,7 @@ input[type=checkbox],input[type=radio]{width:auto;margin:0 6px 0 0;accent-color:
 <header class="top"><div class="top-in">
   <a class="logo" href="#inicio"><svg width="28" height="28" viewBox="0 0 28 28"><rect width="28" height="28" rx="7" fill="#0e6b5c"/><circle cx="9" cy="10" r="3" fill="#fff"/><circle cx="19" cy="10" r="3" fill="none" stroke="#fff" stroke-width="1.6"/><circle cx="9" cy="19" r="3" fill="none" stroke="#fff" stroke-width="1.6"/><circle cx="19" cy="19" r="3" fill="#fff"/></svg><span>Gabaritador</span></a>
   <nav class="main-nav"><a id="nav-av" href="#inicio">Avaliações</a><a id="nav-qs" href="#questoes">Questões</a><a id="nav-tu" href="#turmas">Turmas</a><a id="nav-es" href="#escola">Escola</a></nav>
+  <button id="drive-chip" class="drive-chip" type="button" hidden></button>
   <a id="me-chip" class="me-chip" href="#cadastro" hidden></a>
 </div></header>
 <main id="main"></main>
@@ -1457,10 +1464,52 @@ function buildCadernoCab(jsPDF, a, ctx) {
   return doc;
 }
 
-// ===== Armazenamento: db do artifact (privado por usuário) ou localStorage =====
+// ===== Armazenamento: db do artifact (privado por usuário), IndexedDB (+ Google Drive) ou localStorage =====
+// IndexedDB: fica no navegador como o localStorage, mas aceita centenas de MB em vez de ~5 MB.
+const IDB = {
+  db: null,
+  abrir() {
+    return new Promise((res, rej) => {
+      if (!window.indexedDB) return rej(new Error('sem IndexedDB'));
+      let rq;
+      try { rq = indexedDB.open('gabaritador', 1); } catch (e) { return rej(e); }
+      rq.onupgradeneeded = () => {
+        const d = rq.result;
+        if (!d.objectStoreNames.contains('docs')) d.createObjectStore('docs');
+        if (!d.objectStoreNames.contains('meta')) d.createObjectStore('meta');
+      };
+      rq.onsuccess = () => { this.db = rq.result; res(this.db); };
+      rq.onerror = () => rej(rq.error);
+      rq.onblocked = () => rej(new Error('IndexedDB bloqueado'));
+    });
+  },
+  tudo(store) {
+    return new Promise((res, rej) => {
+      const out = new Map(), rq = this.db.transaction(store, 'readonly').objectStore(store).openCursor();
+      rq.onsuccess = () => { const c = rq.result; if (c) { out.set(c.key, c.value); c.continue(); } else res(out); };
+      rq.onerror = () => rej(rq.error);
+    });
+  },
+  gravar(store, puts, dels) {
+    return new Promise((res, rej) => {
+      const tx = this.db.transaction(store, 'readwrite'), os = tx.objectStore(store);
+      (puts || []).forEach(([k, v]) => os.put(v, k));
+      (dels || []).forEach(k => os.delete(k));
+      tx.oncomplete = () => res();
+      tx.onerror = () => rej(tx.error);
+      tx.onabort = () => rej(tx.error || new Error('gravação cancelada'));
+    });
+  }
+};
+const LS_KEY = 'gabaritador:v1';
+const lsLer = () => { try { return JSON.parse(localStorage.getItem(LS_KEY) || '{}') || {}; } catch (e) { return {}; } };
+
 const Store = {
   mode: 'loading', docs: new Map(), col: null, onChange: null, warn: '',
   pend: {}, busy: {},
+  idb: false, meta: {}, sujos: new Set(),
+  // ids alterados desde a última sincronização com o Drive (id -> nº da alteração)
+  aEnviar: new Map(), seq: 0,
   async init() {
     let db = null, user = null;
     try {
@@ -1489,15 +1538,42 @@ const Store = {
       });
     } else {
       this.mode = 'local';
-      try { const o = JSON.parse(localStorage.getItem('gabaritador:v1') || '{}'); Object.entries(o).forEach(([k, v]) => this.docs.set(k, v)); } catch (e) { }
+      await this.abrirLocal();
     }
+  },
+  async abrirLocal() {
+    try {
+      await IDB.abrir();
+      const docs = await IDB.tudo('docs');
+      this.meta = Object.fromEntries(await IDB.tudo('meta'));
+      // primeira vez: traz o que estava no localStorage (o localStorage não é apagado, fica como cópia de segurança)
+      if (!this.meta.migrado) {
+        const o = lsLer();
+        const novos = Object.entries(o).filter(([k]) => !docs.has(k));
+        novos.forEach(([k, v]) => docs.set(k, v));
+        if (novos.length) await IDB.gravar('docs', novos);
+        await this.salvarMeta({ migrado: Date.now() });
+      }
+      this.docs = docs;
+      (this.meta.aEnviar || []).forEach(id => this.aEnviar.set(id, ++this.seq));
+      this.idb = true;
+      try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { }
+    } catch (e) {
+      console.warn('IndexedDB indisponível, usando localStorage', e);
+      this.idb = false;
+      Object.entries(lsLer()).forEach(([k, v]) => this.docs.set(k, v));
+    }
+  },
+  async salvarMeta(o) {
+    Object.assign(this.meta, o);
+    if (IDB.db) await IDB.gravar('meta', Object.entries(o));
   },
   all(kind) { return [...this.docs.values()].filter(d => d.kind === kind); },
   get(id) { return this.docs.get(id); },
   put(id, data) {
     data = JSON.parse(JSON.stringify(data));
     this.docs.set(id, data);
-    if (this.mode === 'local') return this.saveLocal();
+    if (this.mode === 'local') return this.marcar(id);
     this.pend[id] = data;
     if (this.busy[id]) return;
     this.busy[id] = true;
@@ -1516,32 +1592,266 @@ const Store = {
   },
   async del(id) {
     this.docs.delete(id);
-    if (this.mode === 'local') return this.saveLocal();
+    if (this.mode === 'local') return this.marcar(id);
     try { await this.col.doc(id).delete(); } catch (e) { toast('Não foi possível excluir.', true); }
   },
   virarLocal() {
     const atuais = new Map(this.docs);
     this.mode = 'local'; this.visitante = true; this.col = null;
-    try { const o = JSON.parse(localStorage.getItem('gabaritador:v1') || '{}'); Object.entries(o).forEach(([k, v]) => { if (!atuais.has(k)) atuais.set(k, v); }); } catch (e) { }
-    this.docs = atuais; this.saveLocal();
+    Object.entries(lsLer()).forEach(([k, v]) => { if (!atuais.has(k)) atuais.set(k, v); });
+    this.docs = atuais;
+    IDB.abrir().then(() => { this.idb = true; }).catch(() => { }).finally(() => { atuais.forEach((v, k) => this.marcar(k)); });
     if (this.onChange) this.onChange();
+  },
+  // registra a alteração; a gravação acontece logo em seguida, em lote
+  marcar(id) {
+    this.sujos.add(id);
+    this.aEnviar.set(id, ++this.seq);
+    if (this.adiado) return;
+    if (!this._t) this._t = setTimeout(() => this.gravarLocal(), 0);
+  },
+  async gravarLocal() {
+    this._t = null;
+    if (!this.idb) return this.saveLocal();
+    if (this._gravando) { this._t = setTimeout(() => this.gravarLocal(), 50); return; }
+    const ids = [...this.sujos]; this.sujos.clear();
+    if (!ids.length) return;
+    const puts = [], dels = [];
+    ids.forEach(id => this.docs.has(id) ? puts.push([id, this.docs.get(id)]) : dels.push(id));
+    this._gravando = true;
+    try {
+      await IDB.gravar('docs', puts, dels);
+      await this.salvarMeta({ aEnviar: [...this.aEnviar.keys()] });
+      if (this.falhaLocal) { this.falhaLocal = false; if (this.onChange) this.onChange(); }
+    } catch (e) {
+      console.warn('IndexedDB', e);
+      ids.forEach(id => this.sujos.add(id));
+      this.avisarFalha();
+    } finally { this._gravando = false; }
+    Drive.agendar();
   },
   saveLocal() {
     if (this.adiado) { this.sujo = true; return; }
-    try { localStorage.setItem('gabaritador:v1', JSON.stringify(Object.fromEntries(this.docs))); if (this.falhaLocal) { this.falhaLocal = false; if (this.onChange) this.onChange(); } }
-    catch (e) {
-      // as alterações continuam só na memória: avisa até conseguir salvar, com botão para exportar
-      const primeira = !this.falhaLocal;
-      this.falhaLocal = true;
-      toast('Não foi possível salvar neste navegador (espaço cheio?). Exporte seus dados agora.', true);
-      if (primeira && this.onChange) this.onChange();
-    }
+    try { localStorage.setItem(LS_KEY, JSON.stringify(Object.fromEntries(this.docs))); if (this.falhaLocal) { this.falhaLocal = false; if (this.onChange) this.onChange(); } }
+    catch (e) { this.avisarFalha(); }
+  },
+  avisarFalha() {
+    // as alterações continuam só na memória: avisa até conseguir salvar, com botão para exportar
+    const primeira = !this.falhaLocal;
+    this.falhaLocal = true;
+    toast('Não foi possível salvar neste navegador (espaço cheio?). Exporte seus dados agora.', true);
+    if (primeira && this.onChange) this.onChange();
   },
   // várias gravações seguidas (ex.: importação) com um único salvamento no fim
   lote(fn) {
     if (this.mode !== 'local') return fn();
     this.adiado = true;
-    try { fn(); } finally { this.adiado = false; if (this.sujo) { this.sujo = false; this.saveLocal(); } }
+    try { fn(); } finally {
+      this.adiado = false;
+      if (this.idb) { if (this.sujos.size && !this._t) this._t = setTimeout(() => this.gravarLocal(), 0); }
+      else if (this.sujo || this.sujos.size) { this.sujo = false; this.sujos.clear(); this.saveLocal(); }
+    }
+  },
+  // junta o conteúdo que veio do Drive com as alterações deste navegador ainda não enviadas
+  async aplicarRemoto(remoto, primeira) {
+    if (primeira) {
+      // primeira conexão: o Drive prevalece nos itens que existem nos dois lados; os que só existem aqui são enviados
+      this.aEnviar = new Map([...this.docs.keys()].filter(id => !(id in remoto)).map(id => [id, ++this.seq]));
+    }
+    const novo = new Map(Object.entries(remoto));
+    this.aEnviar.forEach((s, id) => { if (this.docs.has(id)) novo.set(id, this.docs.get(id)); else novo.delete(id); });
+    const puts = [], dels = [];
+    novo.forEach((v, k) => { const atual = this.docs.get(k); if (atual === undefined || JSON.stringify(atual) !== JSON.stringify(v)) puts.push([k, v]); });
+    this.docs.forEach((v, k) => { if (!novo.has(k)) dels.push(k); });
+    if (puts.length || dels.length) {
+      await IDB.gravar('docs', puts, dels);
+      this.docs = novo;
+      if (this.onChange) this.onChange();
+    }
+    await this.salvarMeta({ aEnviar: [...this.aEnviar.keys()] });
+  }
+};
+
+// ===== Sincronização com o Google Drive (pasta oculta do app; não enxerga os outros arquivos do Drive) =====
+const Drive = {
+  CLIENT_ID: '932861912293-cp0iph9674gela1koo9ndp3ojc1r478h.apps.googleusercontent.com',
+  SCOPE: 'https://www.googleapis.com/auth/drive.appdata',
+  NOME: 'gabaritador-dados.json',
+  F: 'https://www.googleapis.com/drive/v3/files',
+  U: 'https://www.googleapis.com/upload/drive/v3/files',
+  estado: 'off', // off | conectando | ok | sync | reconectar | erro
+  msg: '', token: null, exp: 0,
+  get cfg() { return Store.meta.drive || null; },
+  disponivel() {
+    return Store.mode === 'local' && Store.idb && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname));
+  },
+  ativo() { return !!(this.cfg && this.cfg.ativo); },
+  set(estado, msg = '') {
+    this.estado = estado; this.msg = msg; this.chip();
+    // só redesenha a página quando o aviso (banner) muda
+    const chave = (this.ativo() ? 'a' : 'n') + (['reconectar', 'erro'].includes(estado) ? estado + msg : '');
+    if (chave !== this._chave) { this._chave = chave; if (Store.onChange) Store.onChange(); }
+  },
+  async iniciar() {
+    if (!this.disponivel()) return;
+    this.chip();
+    if (!this.ativo()) return;
+    try {
+      const t = JSON.parse(sessionStorage.getItem('gabaritador:gtoken') || 'null');
+      if (t && t.exp > Date.now()) { this.token = t.token; this.exp = t.exp; }
+    } catch (e) { }
+    if (this.token) this.sincronizar();
+    else this.set('reconectar', 'Clique em “Reconectar” para continuar sincronizando com o Google Drive.');
+    setInterval(() => { if (document.visibilityState === 'visible' && this.estado === 'ok') this.sincronizar(); }, 60000);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && this.estado === 'ok') this.sincronizar(); });
+  },
+  carregarGis() {
+    if (window.google && google.accounts && google.accounts.oauth2) return Promise.resolve();
+    if (this._gis) return this._gis;
+    return this._gis = new Promise((res, rej) => {
+      const s = document.createElement('script');
+      s.src = 'https://accounts.google.com/gsi/client'; s.async = true;
+      s.onload = () => res(); s.onerror = () => { this._gis = null; rej(new Error('Não consegui carregar o login do Google (sem internet?).')); };
+      document.head.appendChild(s);
+    });
+  },
+  async pedirToken() {
+    await this.carregarGis();
+    return new Promise((res, rej) => {
+      const c = this.cfg;
+      const tc = google.accounts.oauth2.initTokenClient({
+        client_id: this.CLIENT_ID, scope: this.SCOPE,
+        login_hint: c && c.email || undefined,
+        callback: r => {
+          if (!r || r.error) return rej(new Error(r && r.error_description || r && r.error || 'login cancelado'));
+          if (!google.accounts.oauth2.hasGrantedAllScopes(r, this.SCOPE)) return rej(new Error('Permissão de acesso ao Drive não concedida.'));
+          this.token = r.access_token; this.exp = Date.now() + (Number(r.expires_in || 3600) - 120) * 1000;
+          try { sessionStorage.setItem('gabaritador:gtoken', JSON.stringify({ token: this.token, exp: this.exp })); } catch (e) { }
+          res();
+        },
+        error_callback: e => rej(new Error(e && e.type === 'popup_closed' ? 'Janela de login fechada.' : e && e.type === 'popup_failed_to_open' ? 'O navegador bloqueou a janela de login. Permita pop-ups para este site.' : 'Falha no login do Google.'))
+      });
+      tc.requestAccessToken({ prompt: c && c.email ? '' : 'consent' });
+    });
+  },
+  async api(url, opts = {}) {
+    if (!this.token || Date.now() > this.exp) throw Object.assign(new Error('sessão expirada'), { auth: true });
+    const r = await fetch(url, Object.assign({}, opts, { headers: Object.assign({ Authorization: 'Bearer ' + this.token }, opts.headers || {}) }));
+    if (r.status === 401) { this.token = null; throw Object.assign(new Error('sessão expirada'), { auth: true }); }
+    if (!r.ok) { let t = ''; try { t = await r.text(); } catch (e) { } throw Object.assign(new Error('Drive respondeu ' + r.status + (t ? ': ' + t.slice(0, 160) : '')), { status: r.status }); }
+    return r;
+  },
+  // clique do usuário: login, depois sincroniza
+  async conectar() {
+    if (!this.disponivel()) { toast('O Google Drive só funciona com o site aberto pelo endereço https (GitHub Pages).', true); return; }
+    this.set('conectando');
+    try {
+      await this.pedirToken();
+      let email = this.cfg && this.cfg.email || '', nome = '';
+      try { const j = await (await this.api('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress,displayName)')).json(); email = j.user && j.user.emailAddress || email; nome = j.user && j.user.displayName || ''; } catch (e) { }
+      const c = this.cfg || {};
+      // outra conta Google: começa do zero com a pasta dessa conta
+      const base = c.email && email && c.email !== email ? {} : c;
+      await Store.salvarMeta({ drive: Object.assign({}, base, { ativo: true, email, nome }) });
+      await this.sincronizar(true);
+    } catch (e) {
+      this.set(this.ativo() ? 'reconectar' : 'off', e.message);
+      toast(e.message, true);
+    }
+  },
+  async desconectar() {
+    if (!(await ask('Desconectar este navegador do Google Drive? Os dados continuam salvos aqui e no Drive; apenas a sincronização para.', 'Desconectar', false))) return;
+    try { if (this.token && window.google) google.accounts.oauth2.revoke(this.token, () => { }); } catch (e) { }
+    this.token = null; try { sessionStorage.removeItem('gabaritador:gtoken'); } catch (e) { }
+    await Store.salvarMeta({ drive: Object.assign({}, this.cfg, { ativo: false }) });
+    this.set('off');
+  },
+  agendar() {
+    if (!this.ativo() || !this.token) return;
+    clearTimeout(this._t);
+    this._t = setTimeout(() => this.sincronizar(), 4000);
+  },
+  async localizar() {
+    const c = this.cfg || {};
+    if (c.fileId) {
+      try { return await (await this.api(this.F + '/' + c.fileId + '?fields=id,version,trashed')).json(); }
+      catch (e) { if (e.auth || e.status !== 404) throw e; }
+    }
+    const q = encodeURIComponent("name='" + this.NOME + "' and trashed=false");
+    const j = await (await this.api(this.F + '?spaces=appDataFolder&q=' + q + '&orderBy=modifiedTime%20desc&fields=files(id,version)')).json();
+    return j.files && j.files[0] || null;
+  },
+  async sincronizar(manual) {
+    if (!this.ativo()) return;
+    if (this.rodando) { this.denovo = true; return; }
+    if (!this.token || Date.now() > this.exp) { this.set('reconectar', 'A sessão do Google expirou. Clique em “Reconectar” para continuar sincronizando.'); return; }
+    this.rodando = true; this.set('sync');
+    clearTimeout(this._t);
+    try {
+      do {
+        this.denovo = false;
+        if (Store._t || Store._gravando) await new Promise(r => setTimeout(r, 100));
+        const c = this.cfg || {};
+        const rem = await this.localizar();
+        const primeira = c.versao == null || !rem || rem.id !== c.fileId;
+        if (rem && String(rem.version) !== String(c.versao)) {
+          const dados = await (await this.api(this.F + '/' + rem.id + '?alt=media')).json();
+          if (!dados || dados.app !== 'gabaritador' || !dados.docs || typeof dados.docs !== 'object') throw new Error('O arquivo no Drive não parece ser do Gabaritador.');
+          await Store.aplicarRemoto(dados.docs, primeira);
+          await Store.salvarMeta({ drive: Object.assign({}, this.cfg, { fileId: rem.id, versao: rem.version }) });
+        } else if (!rem && primeira) {
+          // nada no Drive ainda: envia tudo o que está neste navegador
+          Store.docs.forEach((v, k) => Store.aEnviar.set(k, ++Store.seq));
+        }
+        if (Store.aEnviar.size || !rem) {
+          const enviados = new Map(Store.aEnviar);
+          const corpo = JSON.stringify({ app: 'gabaritador', versao: 1, exportado: new Date().toISOString(), docs: Object.fromEntries(Store.docs) });
+          let j;
+          if (rem) {
+            j = await (await this.api(this.U + '/' + rem.id + '?uploadType=media&fields=id,version', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: corpo })).json();
+          } else {
+            const b = 'gab' + Math.random().toString(36).slice(2);
+            const meta = { name: this.NOME, parents: ['appDataFolder'], mimeType: 'application/json' };
+            const multi = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${corpo}\r\n--${b}--`;
+            j = await (await this.api(this.U + '?uploadType=multipart&fields=id,version', { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body: multi })).json();
+          }
+          enviados.forEach((s, id) => { if (Store.aEnviar.get(id) === s) Store.aEnviar.delete(id); });
+          await Store.salvarMeta({ aEnviar: [...Store.aEnviar.keys()], drive: Object.assign({}, this.cfg, { fileId: j.id, versao: j.version, enviado: Date.now() }) });
+        }
+      } while (this.denovo);
+      this.set('ok');
+      if (manual) toast('Dados sincronizados com o Google Drive.');
+    } catch (e) {
+      console.warn('Drive', e);
+      if (e.auth) this.set('reconectar', 'A sessão do Google expirou. Clique em “Reconectar” para continuar sincronizando.');
+      else {
+        this.set('erro', 'Não foi possível sincronizar com o Google Drive (' + e.message + '). Os dados continuam salvos neste navegador; nova tentativa em 1 minuto.');
+        clearTimeout(this._t); this._t = setTimeout(() => this.sincronizar(), 60000);
+      }
+    } finally {
+      this.rodando = false;
+      if (this.denovo && this.estado === 'ok') this.sincronizar();
+    }
+  },
+  chip() {
+    const el = $('#drive-chip'); if (!el) return;
+    if (!this.disponivel()) { el.hidden = true; return; }
+    el.hidden = false;
+    const c = this.cfg, at = this.ativo();
+    const txt = !at ? (this.estado === 'conectando' ? 'Conectando…' : 'Salvar no Google Drive')
+      : this.estado === 'sync' || this.estado === 'conectando' ? 'Sincronizando…'
+      : this.estado === 'reconectar' ? 'Reconectar Drive'
+      : this.estado === 'erro' ? 'Drive: erro' : 'Drive ✓';
+    el.dataset.st = at ? this.estado : 'off';
+    el.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>';
+    const sp = document.createElement('span'); sp.textContent = txt; el.append(sp);
+    el.title = !at ? 'Entrar com Google e guardar os dados no seu Google Drive'
+      : (this.msg || ('Sincronizado com o Google Drive' + (c.email ? ' (' + c.email + ')' : '') + '. Clique para desconectar.'));
+  },
+  clique() {
+    if (!this.ativo() || this.estado === 'reconectar') return this.conectar();
+    if (this.estado === 'erro') return this.sincronizar(true);
+    if (this.estado === 'ok') return this.desconectar();
   }
 };
 
@@ -2309,7 +2619,7 @@ function render() {
   $('#nav-tu').classList.toggle('on', r.startsWith('turma'));
   $('#nav-qs').classList.toggle('on', r === 'questoes');
   const banner = (Store.falhaLocal ? `<div class="banner"><b>Atenção: as últimas alterações NÃO foram salvas neste navegador</b> (o espaço de armazenamento pode estar cheio — imagens grandes ocupam muito). Elas se perdem se você fechar a página. <button class="btn sm" data-act="exportar">Exportar agora (.json)</button></div>` : '') + (Store.warn ? `<div class="banner">${esc(Store.warn)}</div>` :
-    Store.mode === 'local' ? (window.claude && !Store.visitante ? `<div class="banner">Seus dados estão sendo salvos apenas neste navegador. Abra este site pelo link do claude.ai para guardá-los na sua conta.</div>` : (S.route === 'inicio' ? `<div class="banner soft">Seus dados ficam salvos neste navegador. Para usar em outro computador ou celular, use <b>Exportar</b> e <b>Importar</b> no fim desta página.</div>` : '')) : '');
+    Store.mode === 'local' ? (window.claude && !Store.visitante ? `<div class="banner">Seus dados estão sendo salvos apenas neste navegador. Abra este site pelo link do claude.ai para guardá-los na sua conta.</div>` : (Drive.ativo() && ['reconectar', 'erro'].includes(Drive.estado) ? `<div class="banner">${esc(Drive.msg)} <button class="btn sm" data-act="drive-conectar">${Drive.estado === 'erro' ? 'Tentar agora' : 'Reconectar'}</button></div>` : S.route === 'inicio' ? (Drive.ativo() ? `<div class="banner soft">Seus dados ficam salvos neste navegador e são sincronizados com o seu Google Drive${Drive.cfg.email ? ' (' + esc(Drive.cfg.email) + ')' : ''}. Abra o site em outro computador e clique em <b>Salvar no Google Drive</b> com a mesma conta para ver os mesmos dados.</div>` : `<div class="banner soft">Seus dados ficam salvos neste navegador. ${Drive.disponivel() ? 'Para guardá-los na nuvem e usar em outro computador, clique em <b>Salvar no Google Drive</b> no topo da página' : 'Para usar em outro computador ou celular, use <b>Exportar</b> e <b>Importar</b> no fim desta página'}.</div> ${Drive.disponivel() ? '<div class="row" style="margin:-8px 0 16px"><button class="btn sm primary" data-act="drive-conectar">Entrar com Google e salvar no Drive</button></div>' : ''}`) : '')) : '');
   let html = '';
   if (r === 'inicio') html = viewInicio();
   else if (r === 'turmas') html = viewTurmas();
@@ -3363,6 +3673,7 @@ async function act(name, b, e) {
       break;
     }
     case 'grade-sem': abrirGrade(a, null, null); break;
+    case 'drive-conectar': if (Drive.estado === 'erro') Drive.sincronizar(true); else Drive.conectar(); break;
     case 'exportar': {
       const dados = { app: 'gabaritador', versao: 1, exportado: new Date().toISOString(), docs: Object.fromEntries(Store.docs) };
       await baixar('gabaritador-backup-' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(dados));
@@ -3689,6 +4000,8 @@ Store.onChange = () => { if (!S.dirty) render(); };
 (async () => {
   $('#main').innerHTML = '<div class="loading-page">Carregando…</div>';
   await Promise.all([Store.init(), Escola.init()]);
+  $('#drive-chip').onclick = () => Drive.clique();
+  Drive.iniciar();
   S.route = location.hash.slice(1) || 'inicio';
   const cfg0 = Store.get('cfg') || {};
   if (Escola.nuvem() && Escola.perfisOk && !Escola.meuPerfil && !cfg0.cadastroAdiado && S.route === 'inicio') { S.route = 'cadastro'; history.replaceState(null, '', '#cadastro'); }
