@@ -2746,15 +2746,19 @@ function viewTurmas() {
     ${list.length ? `<div class="grid">${list.map(t => `<a class="card aval-card" href="#turma-${t.id}"><h3>${esc(t.nome)}</h3><div class="muted small">${t.alunos.length} alunos</div></a>`).join('')}</div>`
       : `<div class="empty card"><p>Nenhuma turma ainda.</p><button class="btn primary" data-go="turma-nova">Criar turma</button></div>`}`;
 }
+const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/;
 function parseAlunos(txt) {
   const out = [], used = new Set();
   let next = 1;
   txt.split(/\r?\n/).map(l => l.trim()).filter(Boolean).forEach(l => {
+    const em = l.match(EMAIL_RE), email = em ? em[0].toLowerCase() : '';
+    if (em) l = (l.slice(0, em.index) + ' ' + l.slice(em.index + em[0].length)).replace(/[<>()\[\]]/g, ' ').replace(/[\s;,|\t–-]+$/, '').replace(/\s+/g, ' ').trim();
+    if (!l) return;
     const m = l.match(/^(\d{1,2})\s*[-–.;:,)\t]?\s*(.+)$/);
     let n, nome;
     if (m) { n = +m[1]; nome = m[2].trim(); } else { while (used.has(next)) next++; n = next; nome = l; }
     used.add(n); next = Math.max(next, n + 1);
-    out.push({ n, nome });
+    out.push(email ? { n, nome, email } : { n, nome });
   });
   return out;
 }
@@ -2764,7 +2768,7 @@ function viewTurmaEdit(id) {
     else { const t = Store.get(id); if (!t) return notFound(); S.draft = JSON.parse(JSON.stringify(t)); }
   }
   const t = S.draft;
-  const txt = t._txt != null ? t._txt : t.alunos.map(a => String(a.n).padStart(2, '0') + ' ' + a.nome).join('\n');
+  const txt = t._txt != null ? t._txt : t.alunos.map(a => String(a.n).padStart(2, '0') + ' ' + a.nome + (a.email ? '; ' + a.email : '')).join('\n');
   const parsed = parseAlunos(txt);
   const dup = parsed.filter((a, i) => parsed.findIndex(b => b.n === a.n) !== i);
   const big = parsed.filter(a => a.n > 99 || a.n < 1);
@@ -2776,12 +2780,13 @@ function viewTurmaEdit(id) {
         <label>Alunos — um por linha
           <textarea id="t-alunos" rows="18" placeholder="01 Ana Souza&#10;02 Bruno Lima&#10;03 Carla Dias">${esc(txt)}</textarea></label>
         <p class="muted small">Comece a linha com o nº de chamada (ex.: <code>07 Maria</code>). Sem número, uso a ordem da lista. Dá para colar direto de uma planilha.</p>
+        <p class="muted small">Para enviar os resultados por e-mail, coloque o e-mail acadêmico na mesma linha (ex.: <code>07 Maria Souza; maria.souza@ifsul.edu.br</code>). Se a planilha tiver uma coluna de e-mail, pode colar as colunas juntas.</p>
       </div>
       <div class="card">
-        <h3>Prévia <span class="muted small">(${parsed.length} alunos)</span></h3>
+        <h3>Prévia <span class="muted small">(${parsed.length} alunos${parsed.some(a => a.email) ? ', ' + parsed.filter(a => a.email).length + ' com e-mail' : ''})</span></h3>
         ${dup.length ? `<p class="warn">Número repetido: ${dup.map(a => a.n).join(', ')}</p>` : ''}
         ${big.length ? `<p class="warn">Use números de 1 a 99.</p>` : ''}
-        <table class="tbl"><tbody>${parsed.map(a => `<tr><td class="num">${String(a.n).padStart(2, '0')}</td><td>${esc(a.nome)}</td></tr>`).join('') || '<tr><td class="muted">—</td></tr>'}</tbody></table>
+        <table class="tbl"><tbody>${parsed.map(a => `<tr><td class="num">${String(a.n).padStart(2, '0')}</td><td>${esc(a.nome)}${a.email ? `<div class="muted small">${esc(a.email)}</div>` : ''}</td></tr>`).join('') || '<tr><td class="muted">—</td></tr>'}</tbody></table>
       </div>
     </div>`;
 }
@@ -3195,6 +3200,7 @@ function tabResultados(a, res) {
       </div>
       <div>
         ${Notas.cartao(a)}
+        ${Mail.cartao(a)}
         <div class="card"><h3>Distribuição das notas</h3>
           <div class="hist">${hist.map((c, i) => `<div><i style="height:${100 * c / hmax}%"></i><span>${c || ''}</span><small>${fmt(tot * i / 10)}</small></div>`).join('')}</div></div>
         ${cartaoAssuntos(a, porQ)}
@@ -3512,7 +3518,7 @@ function bindView() {
     if (el.id === 't-alunos' || el.id === 't-nome') {
       S.dirty = true;
       if (el.id === 't-nome') S.draft.nome = el.value;
-      else { S.draft._txt = el.value; clearTimeout(S._tt); S._tt = setTimeout(() => { const pos = el.selectionStart; render(); const t = $('#t-alunos'); t.focus(); t.setSelectionRange(pos, pos); }, 500); }
+      else { S.draft._txt = el.value; clearTimeout(S._tt); S._tt = setTimeout(() => { const pos = el.selectionStart; if (!$('#t-alunos')) return; render(); const t = $('#t-alunos'); if (t) { t.focus(); t.setSelectionRange(pos, pos); } }, 500); }
     }
     if (S.draft && S.draft.kind === 'aval') {
       const a = S.draft;
@@ -3740,6 +3746,7 @@ async function act(name, b, e) {
     }
     case 'grade-sem': abrirGrade(a, null, null); break;
     case 'pub-publicar': case 'pub-despublicar': case 'pub-link': case 'pub-codigos': if (a) await Notas.acao(name, a); break;
+    case 'mail-abrir': if (a) Mail.abrir(a); break;
     case 'drive-conectar': if (Drive.estado === 'erro') Drive.sincronizar(true); else Drive.conectar(); break;
     case 'exportar': {
       const dados = { app: 'gabaritador', versao: 1, exportado: new Date().toISOString(), docs: Object.fromEntries(Store.docs) };
@@ -4385,6 +4392,186 @@ const Notas = {
       else if (b.dataset.al === 'lista') this.telaLista();
       else if (b.dataset.al === 'sair') { this.A.eu = null; this.A.cod = null; this.telaCodigo('', ''); }
     };
+  }
+};
+
+// ---------- resultados por e-mail (Gmail do professor) ----------
+const Mail = {
+  SC: 'https://www.googleapis.com/auth/gmail.send',
+  token: null, exp: 0,
+  disponivel() { return Drive.disponivel(); },
+  envios(a) { return Store.get('envios-' + a.id) || { kind: 'envios', avalId: a.id, alunos: {} }; },
+  async pedirToken() {
+    if (this.token && Date.now() < this.exp) return;
+    try {
+      const t = JSON.parse(sessionStorage.getItem('gabaritador:mtoken') || 'null');
+      if (t && t.exp > Date.now()) { this.token = t.token; this.exp = t.exp; this.conta = t.conta; return; }
+    } catch (e) { }
+    await Drive.carregarGis();
+    await new Promise((res, rej) => {
+      const c = Drive.cfg;
+      const tc = google.accounts.oauth2.initTokenClient({
+        client_id: Drive.CLIENT_ID, scope: this.SC, include_granted_scopes: true,
+        login_hint: c && c.email || undefined,
+        callback: r => {
+          if (!r || r.error) return rej(new Error(r && r.error_description || r && r.error || 'login cancelado'));
+          if (!google.accounts.oauth2.hasGrantedAllScopes(r, this.SC)) return rej(new Error('Para enviar, marque a permissão de enviar e-mails em seu nome na janela do Google.'));
+          this.token = r.access_token; this.exp = Date.now() + (Number(r.expires_in || 3600) - 120) * 1000;
+          res();
+        },
+        error_callback: e => rej(new Error(e && e.type === 'popup_closed' ? 'Janela de login fechada.' : e && e.type === 'popup_failed_to_open' ? 'O navegador bloqueou a janela de login. Permita pop-ups para este site.' : 'Falha no login do Google.'))
+      });
+      tc.requestAccessToken({ prompt: '' });
+    });
+    try {
+      const r = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/profile', { headers: { Authorization: 'Bearer ' + this.token } });
+      if (r.ok) this.conta = (await r.json()).emailAddress || '';
+    } catch (e) { }
+    try { sessionStorage.setItem('gabaritador:mtoken', JSON.stringify({ token: this.token, exp: this.exp, conta: this.conta || '' })); } catch (e) { }
+  },
+  // monta a mensagem MIME (texto + HTML) em base64url
+  mime(para, assunto, texto, html) {
+    const b64 = s => { const u = new TextEncoder().encode(s); let bin = ''; for (let i = 0; i < u.length; i += 0x8000) bin += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(bin); };
+    const linhas = s => b64(s).replace(/.{1,76}/g, '$&\r\n');
+    const bd = 'gab' + Math.random().toString(36).slice(2);
+    const msg = [
+      'To: ' + para,
+      'Subject: =?UTF-8?B?' + b64(assunto) + '?=',
+      'MIME-Version: 1.0',
+      'Content-Type: multipart/alternative; boundary="' + bd + '"',
+      '',
+      '--' + bd, 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', linhas(texto),
+      '--' + bd, 'Content-Type: text/html; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', linhas(html),
+      '--' + bd + '--', ''
+    ].join('\r\n');
+    return b64(msg).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  },
+  async enviar(raw) {
+    const r = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + this.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ raw })
+    });
+    if (r.status === 401) { this.token = null; try { sessionStorage.removeItem('gabaritador:mtoken'); } catch (e) { } throw new Error('A sessão do Google expirou. Clique em Enviar de novo.'); }
+    if (!r.ok) {
+      let t = ''; try { t = (await r.json()).error.message; } catch (e) { }
+      if (r.status === 403 && /has not been used|disabled/i.test(t)) throw new Error('A API do Gmail não está ativada no projeto do Google Cloud do site.');
+      throw new Error('O Gmail recusou o envio (' + r.status + (t ? ': ' + t : '') + ').');
+    }
+  },
+  // conteúdo do e-mail de um aluno
+  conteudo(a, n, link) {
+    const p = Notas.entrada(Object.assign({}, a, { pub: a.pub || {} }), n);
+    const cfg = Store.get('cfg') || {}, nome = nomeAluno(a, n);
+    const prim = nome.split(/\s+/)[0];
+    const assunto = 'Resultado: ' + (a.titulo || 'Avaliação') + (a.disciplina ? ' – ' + a.disciplina : '');
+    const st = q => q.anul ? 'Anulada' : q.tipo === 'dis' ? (q.st === 'dis' ? 'Discursiva' : 'Sem nota ainda') : Notas.ST[q.st] || q.st;
+    const resp = q => q.tipo === 'dis' ? '' : q.resp ? (q.tipo === 'obj' ? q.resp.split('').join(', ') : q.resp) : '—';
+    const certa = q => q.tipo === 'dis' ? '' : q.tipo === 'obj' ? (q.key || '—').split('').join(' ou ') : q.key || '—';
+    const cor = q => q.anul || q.st === 'certa' || q.st === 'dis' ? '#0b6b57' : q.st === 'parcial' ? '#8a5a00' : q.st === 'branco' ? '#666' : '#b3261e';
+    const info = [p.d, p.tu, p.dt && fmtData(p.dt), p.v != null ? 'versão ' + p.v : ''].filter(Boolean).join(' · ');
+    const assinatura = [cfg.professor, cfg.instituicao].filter(Boolean).join(' – ');
+    const as = {};
+    p.q.forEach(q => { if (!q.as || q.anul || q.tipo === 'dis' && q.st !== 'dis') return; const o = as[q.as] || (as[q.as] = { s: 0, t: 0 }); o.s += q.p; o.t += q.peso; });
+    const listaAs = Object.entries(as).filter(([, o]) => o.t > 0).map(([k, o]) => ({ k, pct: Math.round(100 * o.s / o.t) })).sort((x, y) => x.pct - y.pct);
+    const td = 'padding:6px 8px;border-bottom:1px solid #e5e5e5;text-align:left;font-size:14px';
+    const html = `<div style="font-family:Arial,Helvetica,sans-serif;color:#1d2424;max-width:640px">
+<p style="font-size:15px">Olá, ${esc(prim)}!</p>
+<p style="font-size:15px">Segue o resultado da avaliação <b>${esc(a.titulo || 'Avaliação')}</b>${info ? ` <span style="color:#666">(${esc(info)})</span>` : ''}.</p>
+<table style="border-collapse:collapse;margin:14px 0"><tr>
+<td style="padding:10px 18px;background:#e7f3ef;border-radius:8px;text-align:center"><div style="font-size:12px;color:#555">Nota</div><div style="font-size:26px;font-weight:bold;color:#0b4d42">${fmt(p.pts)}<span style="font-size:14px;color:#555"> / ${fmt2(p.tot)}</span></div></td>
+<td style="width:10px"></td>
+<td style="padding:10px 18px;background:#f3f3f3;border-radius:8px;text-align:center"><div style="font-size:12px;color:#555">Objetivas certas</div><div style="font-size:26px;font-weight:bold">${p.ac}<span style="font-size:14px;color:#555"> / ${p.nObj}</span></div></td>
+</tr></table>
+${p.pend ? `<p style="font-size:14px;color:#8a5a00">${p.pend} questão(ões) discursiva(s) ainda sem nota. A nota final pode mudar.</p>` : ''}
+<table style="border-collapse:collapse;width:100%;margin-top:8px"><thead><tr style="background:#f6f6f6"><th style="${td}">Questão</th><th style="${td}">Sua resposta</th><th style="${td}">Resposta certa</th><th style="${td}">Resultado</th><th style="${td};text-align:right">Pontos</th></tr></thead><tbody>
+${p.q.map((q, i) => `<tr><td style="${td}">${i + 1}</td><td style="${td}">${esc(resp(q))}</td><td style="${td}">${esc(certa(q))}</td><td style="${td};color:${cor(q)};font-weight:bold">${esc(st(q))}</td><td style="${td};text-align:right">${fmt(q.p, 2)} / ${fmt2(q.peso)}</td></tr>`).join('')}
+</tbody></table>
+${listaAs.length > 1 ? `<p style="font-size:14px;margin-top:16px"><b>Desempenho por assunto</b></p><ul style="font-size:14px;padding-left:18px">${listaAs.map(x => `<li>${esc(x.k)}: ${x.pct}%</li>`).join('')}</ul>` : ''}
+${link ? `<p style="font-size:14px;margin-top:16px">Para ver as questões completas, com o que você marcou e a resposta certa, abra a sua correção:<br><a href="${esc(link.url)}" style="color:#0b6b57;font-weight:bold">Ver minha correção</a> &nbsp;<span style="color:#666">(código ${esc(link.cod)})</span></p>` : ''}
+<p style="font-size:14px;margin-top:18px">Dúvidas sobre a correção? É só responder este e-mail.</p>
+${assinatura ? `<p style="font-size:14px;color:#555">${esc(assinatura)}</p>` : ''}
+<p style="font-size:11px;color:#999;margin-top:20px">Mensagem individual: só você recebeu este resultado.</p></div>`;
+    const texto = [`Olá, ${prim}!`, '', `Resultado da avaliação ${a.titulo || 'Avaliação'}${info ? ' (' + info + ')' : ''}.`, '',
+      `Nota: ${fmt(p.pts)} / ${fmt2(p.tot)}`, `Objetivas certas: ${p.ac} / ${p.nObj}`,
+      p.pend ? `${p.pend} questão(ões) discursiva(s) ainda sem nota.` : '', '',
+      ...p.q.map((q, i) => `Questão ${i + 1}: ${st(q)}` + (q.tipo === 'dis' ? '' : ` (sua resposta: ${resp(q)}; certa: ${certa(q)})`) + ` – ${fmt(q.p, 2)}/${fmt2(q.peso)}`),
+      '', link ? `Sua correção completa: ${link.url} (código ${link.cod})` : '', '', 'Dúvidas sobre a correção? É só responder este e-mail.', assinatura].filter((x, i, arr) => x !== '' || arr[i - 1] !== '').join('\n');
+    return { assunto, html, texto };
+  },
+  lista(a) {
+    const E = this.envios(a);
+    return Notas.numeros(a).map(n => {
+      const t = a.turmaId && Store.get(a.turmaId), al = t && t.alunos.find(x => x.n === n);
+      return { n, nome: nomeAluno(a, n), email: al && al.email || '', env: E.alunos[n] || null, rec: resDoc(a.id).alunos[n] };
+    });
+  },
+  cartao(a) {
+    const L = this.lista(a), com = L.filter(x => x.email), env = L.filter(x => x.env && x.rec && (x.rec.at || 0) <= x.env.em).length;
+    let corpo;
+    if (!L.length) corpo = '<p class="muted small">Corrija as provas para poder enviar os resultados.</p>';
+    else if (!this.disponivel()) corpo = '<p class="muted small">Disponível com o site aberto pelo endereço do GitHub Pages.</p>';
+    else corpo = `<p class="muted small">Cada aluno recebe, no próprio e-mail, a nota e o resultado questão a questão. Ninguém vê o resultado dos colegas. O envio sai da sua conta do Gmail.</p>
+      <p class="small">${com.length} de ${L.length} alunos corrigidos têm e-mail cadastrado${env ? ` · ${env} já receberam o resultado atual` : ''}.${com.length < L.length && a.turmaId ? ` <a href="#turma-${esc(a.turmaId)}">Cadastrar e-mails na turma</a>` : ''}</p>
+      <div class="row"><button class="btn sm primary" data-act="mail-abrir"${com.length ? '' : ' disabled'}>Enviar por e-mail…</button></div>`;
+    return `<div class="card"><h3>Resultados por e-mail</h3>${corpo}</div>`;
+  },
+  abrir(a) {
+    const L = this.lista(a).filter(x => x.email);
+    const pub = !!a.pub && !!Notas.pub().indice;
+    const pend = x => !x.env || (x.rec.at || 0) > x.env.em;
+    const m = modal(`<h3>Enviar resultados por e-mail</h3>
+      <p class="muted small">Marque quem vai receber. Já vêm marcados os alunos que ainda não receberam o resultado atual.</p>
+      <div class="tblwrap" style="max-height:46vh;overflow:auto"><table class="tbl"><thead><tr><th><input type="checkbox" id="ml-todos"></th><th>Aluno</th><th>E-mail</th><th>Situação</th></tr></thead><tbody>
+      ${L.map(x => `<tr><td><input type="checkbox" class="ml-ck" value="${x.n}"${pend(x) ? ' checked' : ''}></td><td>${String(x.n).padStart(2, '0')} ${esc(x.nome)}</td><td class="small">${esc(x.email)}</td><td class="small muted" id="ml-st-${x.n}">${x.env ? (pend(x) ? 'correção mudou depois do envio' : 'enviado em ' + new Date(x.env.em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })) : '—'}</td></tr>`).join('')}
+      </tbody></table></div>
+      ${pub ? '<label class="inl small"><input type="checkbox" id="ml-link" checked> Incluir o link e o código pessoal da correção completa (com os enunciados)</label>' : '<p class="muted small">Dica: se você publicar a correção individual para os alunos, o e-mail também leva o link com o código pessoal de cada um.</p>'}
+      <p class="small" id="ml-msg"></p>
+      <div class="row end"><button class="btn ghost" data-ml="previa">Ver prévia</button><button class="btn ghost" data-close>Fechar</button><button class="btn primary" data-ml="enviar">Enviar</button></div>`, 'wide');
+    const todos = m.querySelector('#ml-todos');
+    todos.onchange = () => m.querySelectorAll('.ml-ck').forEach(c => { c.checked = todos.checked; });
+    const msg = t => { m.querySelector('#ml-msg').textContent = t; };
+    const marcados = () => [...m.querySelectorAll('.ml-ck:checked')].map(c => +c.value);
+    const comLink = () => { const c = m.querySelector('#ml-link'); return !!(c && c.checked); };
+    const linkDe = n => { if (!comLink()) return null; const cod = Notas.codigo(a, n, true); return cod ? { url: Notas.link(cod), cod: fmtCod(cod) } : null; };
+    m.addEventListener('click', async e => {
+      const b = e.target.closest('[data-ml]'); if (!b) return;
+      if (b.dataset.ml === 'previa') {
+        const n = marcados()[0] || L[0].n, c = this.conteudo(Store.get(a.id), n, linkDe(n));
+        const x = L.find(y => y.n === n);
+        modal(`<h3>Prévia — ${esc(x.nome)}</h3><p class="small muted">Para: ${esc(x.email)}<br>Assunto: ${esc(c.assunto)}</p><iframe style="width:100%;height:60vh;border:1px solid #ddd;border-radius:8px" sandbox srcdoc="${esc(c.html)}"></iframe><div class="row end"><button class="btn" data-close>Fechar</button></div>`, 'wide');
+        return;
+      }
+      const ns = marcados();
+      if (!ns.length) { msg('Marque pelo menos um aluno.'); return; }
+      if (!(await ask(`Enviar o resultado para ${ns.length} aluno(s)? Cada um recebe só o próprio resultado.`, 'Enviar', false))) return;
+      b.disabled = true;
+      try {
+        msg('Conectando ao Gmail…');
+        await this.pedirToken();
+        let av = Store.get(a.id);
+        if (comLink() && Notas.desatualizada(av)) { msg('Atualizando a correção publicada…'); await Notas.publicar(av, msg); av = Store.get(a.id); }
+        let ok = 0; const falhas = [];
+        for (const n of ns) {
+          const x = L.find(y => y.n === n);
+          msg(`Enviando ${ok + falhas.length + 1} de ${ns.length}…` + (this.conta ? ' (de ' + this.conta + ')' : ''));
+          try {
+            const c = this.conteudo(av, n, linkDe(n));
+            await this.enviar(this.mime(x.email, c.assunto, c.texto, c.html));
+            const E = this.envios(av); E.alunos = Object.assign({}, E.alunos, { [n]: { em: Date.now(), para: x.email } }); Store.put('envios-' + a.id, E);
+            const el = m.querySelector('#ml-st-' + n); if (el) el.textContent = 'enviado agora';
+            const ck = m.querySelector(`.ml-ck[value="${n}"]`); if (ck) ck.checked = false;
+            ok++;
+          } catch (err) {
+            if (/expirou|não está ativada/.test(err.message)) throw err;
+            falhas.push(x.nome + ': ' + err.message);
+            const el = m.querySelector('#ml-st-' + n); if (el) el.textContent = 'falhou';
+          }
+          await new Promise(r => setTimeout(r, 250));
+        }
+        msg(`${ok} e-mail(s) enviado(s).` + (falhas.length ? ' Falharam: ' + falhas.join(' · ') : ''));
+        toast(`${ok} e-mail(s) enviado(s).`, !!falhas.length);
+      } catch (err) { console.warn(err); msg(err.message || 'Não foi possível enviar.'); toast(err.message || 'Não foi possível enviar.', true); }
+      b.disabled = false;
+    });
   }
 };
 let _qrP = null;
