@@ -2067,18 +2067,19 @@ function pesoItem(a, ii) {
 function poolSorteio(a) {
   const por = { 1: [], 2: [], 3: [] }, fixos = [];
   _qsDe(a).forEach((q, ii) => formaDe(q).tipo === 'obj' ? por[nivelSort(q)].push(ii) : fixos.push(ii));
-  return { por, fixos };
+  // fixas que de fato entram (o professor pode deixar discursivas, V ou F e numéricas de fora)
+  return { por, fixos, fixosUsados: a.sorteio && a.sorteio.semFixas ? [] : fixos };
 }
 function ordemSorteio(a, v) {
   const qs = _qsDe(a), Sx = a.sorteio, qids = a.itens.map(x => x.qid).join(',');
-  const key = ['s', a.seed, v, qids, JSON.stringify(Sx.n || {}), a.embQ, qs.map(q => nivelSort(q) + formaKey(formaDe(q))).join(',')].join('|');
+  const key = ['s', a.seed, v, qids, JSON.stringify(Sx.n || {}), a.embQ, !!Sx.semFixas, qs.map(q => nivelSort(q) + formaKey(formaDe(q))).join(',')].join('|');
   if (_versCache.has(key)) return _versCache.get(key);
   const { por, fixos } = poolSorteio(a);
   const r = rngFrom(a.seed + ':' + v + ':sorteio:' + qids);
   const esc = [];
   [1, 2, 3].forEach(n => esc.push(...shuffle(por[n].slice(), r).slice(0, Math.max(0, Math.min(+(Sx.n || {})[n] || 0, por[n].length)))));
   if (a.embQ) shuffle(esc, rngFrom(a.seed + ':' + v + ':ordemS:' + qids)); else esc.sort((x, y) => x - y);
-  const ord = [...esc, ...fixos];
+  const ord = [...esc, ...(Sx.semFixas ? [] : fixos)];
   if (_versCache.size > 5000) _versCache.clear();
   _versCache.set(key, ord);
   return ord;
@@ -2138,20 +2139,21 @@ function distribuirPesos(a) {
 
 // ---------- página do banco ----------
 function viewBanco() {
-  const f = S.bancoFiltro || (S.bancoFiltro = { txt: '', disc: '', dif: '' });
+  const f = S.bancoFiltro || (S.bancoFiltro = { txt: '', disc: '', dif: '', tipo: '' });
   const all = questoesBanco();
   const usos = {};
   avals().filter(isBanco).forEach(a => a.itens.forEach(it => usos[it.qid] = (usos[it.qid] || 0) + 1));
   const t = f.txt.trim().toLowerCase();
-  const list = all.filter(q => (!f.disc || q.disciplina === f.disc) && (!f.dif || String(nivelQ(q)) === f.dif) && (!t || (richPlain(q.enunciado) + ' ' + (q.assunto || '') + ' ' + (q.alternativas || []).join(' ') + ' ' + (q.itens || []).map(x => x.t).join(' ')).toLowerCase().includes(t)));
+  const list = all.filter(q => (!f.disc || q.disciplina === f.disc) && (!f.dif || String(nivelQ(q)) === f.dif) && (!f.tipo || formaDe(q).tipo === f.tipo) && (!t || (richPlain(q.enunciado) + ' ' + (q.assunto || '') + ' ' + (q.alternativas || []).join(' ') + ' ' + (q.itens || []).map(x => x.t).join(' ')).toLowerCase().includes(t)));
   return `<div class="head"><div><h1>Banco de questões</h1><p class="muted">Suas questões ficam aqui para reaproveitar em outras provas.</p></div>
     <button class="btn primary" data-act="nova-questao">+ Nova questão</button></div>
     ${all.length ? `<div class="filters card"><input id="bf-txt" placeholder="Buscar no enunciado, alternativas ou assunto…" value="${esc(f.txt)}">
       <select id="bf-disc"><option value="">Todas as disciplinas</option>${disciplinas().map(d => `<option${d === f.disc ? ' selected' : ''}>${esc(d)}</option>`).join('')}</select>
-      ${selDif('bf-dif', f.dif)}
+      ${selTipo('bf-tipo', f.tipo || '')}${selDif('bf-dif', f.dif)}
       <span class="muted small">${list.length} de ${all.length}</span></div>` : ''}
     <div class="qlist">${list.slice(0, 300).map(q => qCard(q, usos[q.id] || 0)).join('') || (all.length ? '<p class="muted">Nenhuma questão encontrada.</p>' : `<div class="empty card"><p>Nenhuma questão ainda. Crie questões aqui ou direto dentro de uma avaliação.</p><button class="btn primary" data-act="nova-questao">Escrever primeira questão</button></div>`)}</div>`;
 }
+const selTipo = (id, val) => `<select id="${id}"><option value="">Todos os tipos</option>${Object.entries(TIPOS).map(([k, l]) => `<option value="${k}"${val === k ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
 const selDif = (id, val) => `<select id="${id}"><option value="">Todas as dificuldades</option>${[1, 2, 3].map(n => `<option value="${n}"${String(val) === String(n) ? ' selected' : ''}>${NIVEIS[n]}</option>`).join('')}<option value="0"${val === '0' ? ' selected' : ''}>Sem classificação</option></select>`;
 function qCard(q, usos, extra) {
   return `<div class="card qitem">
@@ -2357,12 +2359,12 @@ async function imagemParaDataURL(file) {
 // ---------- seletor do banco (modal) ----------
 function escolherDoBanco(jaUsadas, disc, onAdd) {
   const sel = new Set();
-  const f = { txt: '', disc: disc || '', dif: '' };
+  const f = { txt: '', disc: disc || '', dif: '', tipo: '' };
   const draw = () => {
     const t = f.txt.trim().toLowerCase();
-    const list = questoesBanco().filter(q => !jaUsadas.has(q.id) && (!f.disc || q.disciplina === f.disc) && (!f.dif || String(nivelQ(q)) === f.dif) && (!t || (richPlain(q.enunciado) + ' ' + (q.assunto || '')).toLowerCase().includes(t)));
+    const list = questoesBanco().filter(q => !jaUsadas.has(q.id) && (!f.disc || q.disciplina === f.disc) && (!f.dif || String(nivelQ(q)) === f.dif) && (!f.tipo || formaDe(q).tipo === f.tipo) && (!t || (richPlain(q.enunciado) + ' ' + (q.assunto || '')).toLowerCase().includes(t)));
     return `<div class="row between"><h3>Adicionar do banco de questões</h3><button class="btn ghost sm" data-close>✕</button></div>
-      <div class="filters"><input id="pk-txt" placeholder="Buscar…" value="${esc(f.txt)}"><select id="pk-disc"><option value="">Todas as disciplinas</option>${disciplinas().map(d => `<option${d === f.disc ? ' selected' : ''}>${esc(d)}</option>`).join('')}</select>${selDif('pk-dif', f.dif)}${list.length ? `<button class="btn sm ghost" data-pk-todas>Selecionar as ${list.length}</button>` : ''}</div>
+      <div class="filters"><input id="pk-txt" placeholder="Buscar…" value="${esc(f.txt)}"><select id="pk-disc"><option value="">Todas as disciplinas</option>${disciplinas().map(d => `<option${d === f.disc ? ' selected' : ''}>${esc(d)}</option>`).join('')}</select>${selTipo('pk-tipo', f.tipo)}${selDif('pk-dif', f.dif)}${list.length ? `<button class="btn sm ghost" data-pk-todas>Selecionar as ${list.length}</button>` : ''}</div>
       <div class="pick">${list.map(q => `<label class="pick-it${sel.has(q.id) ? ' on' : ''}"><input type="checkbox" data-pick="${q.id}"${sel.has(q.id) ? ' checked' : ''}><div>${qCard(q, 0, ' ')}</div></label>`).join('') || '<p class="muted">Nenhuma questão disponível' + (questoesBanco().length ? ' com esse filtro.' : '. Crie questões primeiro.') + '</p>'}</div>
       <div class="row end"><span class="muted small">${sel.size} selecionada(s)</span><button class="btn primary" data-add>Adicionar à prova</button></div>`;
   };
@@ -2373,6 +2375,7 @@ function escolherDoBanco(jaUsadas, disc, onAdd) {
   box.addEventListener('change', e => {
     if (e.target.id === 'pk-disc') { f.disc = e.target.value; redraw(); }
     if (e.target.id === 'pk-dif') { f.dif = e.target.value; redraw(); }
+    if (e.target.id === 'pk-tipo') { f.tipo = e.target.value; redraw(); }
     if (e.target.dataset.pick) { const id = e.target.dataset.pick; e.target.checked ? sel.add(id) : sel.delete(id); redraw(); }
   });
   box.addEventListener('click', e => { if (e.target.closest('[data-pk-todas]')) { box.querySelectorAll('[data-pick]').forEach(c => sel.add(c.dataset.pick)); redraw(); return; } if (e.target.closest('[data-add]')) { if (!sel.size) { toast('Selecione ao menos uma questão.', true); return; } onAdd([...sel]); m.remove(); } });
@@ -2384,7 +2387,7 @@ function caixaSorteio(a) {
   const on = temSorteio(a);
   const intro = `<p class="muted small">Coloque nesta prova mais questões do que vão cair (ex.: 25) e escolha quantas sortear de cada nível de dificuldade (ex.: 5 fáceis, 7 médias e 3 difíceis). Além de embaralhar, cada versão terá questões diferentes — todas com a mesma quantidade de cada nível e o mesmo valor total.</p>`;
   if (!on) return `<div class="card sorteio"><label class="inl"><input type="checkbox" data-s="ativo"> <b>Sortear questões diferentes para cada versão</b></label>${intro}</div>`;
-  const Sx = a.sorteio, { por, fixos } = poolSorteio(a);
+  const Sx = a.sorteio, { por, fixos, fixosUsados } = poolSorteio(a);
   const semClass = _qsDe(a).filter(q => formaDe(q).tipo === 'obj' && !nivelQ(q)).length;
   const total = [1, 2, 3].reduce((x, n) => x + Math.min(+Sx.n[n] || 0, por[n].length), 0);
   const falta = [1, 2, 3].filter(n => (+Sx.n[n] || 0) > por[n].length);
@@ -2394,10 +2397,11 @@ function caixaSorteio(a) {
       <td><input type="number" min="0" max="${por[n].length}" data-sn="${n}" value="${+Sx.n[n] || 0}" class="peso${(+Sx.n[n] || 0) > por[n].length ? ' bad' : ''}"></td>
       <td><input type="number" step="0.05" min="0" data-sp="${n}" value="${+Sx.peso[n] || 0}" class="peso"></td></tr>`).join('')}
     </tbody></table></div>
-    <p class="small">Cada versão terá <b>${total}</b> objetiva(s) sorteada(s)${fixos.length ? ` + <b>${fixos.length}</b> fixa(s) — discursivas, V ou F e numéricas entram em todas as versões` : ''}: <b>${total + fixos.length}</b> questões, valendo <b>${fmt2(totalPts(a))}</b>.</p>
+    ${fixos.length ? `<label class="inl small"><input type="checkbox" data-s="fixas"${Sx.semFixas ? '' : ' checked'}> Incluir em todas as versões as ${fixos.length} questão(ões) discursiva(s), de V ou F ou numérica(s) da lista</label>` : ''}
+    <p class="small">Cada versão terá <b>${total}</b> objetiva(s) sorteada(s)${fixosUsados.length ? ` + <b>${fixosUsados.length}</b> fixa(s) (discursivas, V ou F e numéricas)` : ''}: <b>${total + fixosUsados.length}</b> questões, valendo <b>${fmt2(totalPts(a))}</b>.</p>
     ${falta.length ? `<p class="warn small">Não há objetivas suficientes no nível ${falta.map(n => NIVEIS[n].toLowerCase()).join(' e ')}.</p>` : ''}
     ${semClass ? `<p class="warn small">${semClass} objetiva(s) sem dificuldade contam como <b>Média</b>. Para classificar, clique em <b>Editar</b> na questão.</p>` : ''}
-    ${total + fixos.length > SHEET.maxQ ? `<p class="warn small">Cada versão pode ter no máximo ${SHEET.maxQ} questões.</p>` : ''}
+    ${total + fixosUsados.length > SHEET.maxQ ? `<p class="warn small">Cada versão pode ter no máximo ${SHEET.maxQ} questões.</p>` : ''}
   </div>`;
 }
 // ---------- seção de questões no editor da avaliação ----------
@@ -2413,7 +2417,7 @@ function secaoItens(a) {
       <div class="it-body">${qPreview(q, true)}
         ${formaDe(q).tipo === 'obj' && !(q.corretas || []).length ? '<p class="warn small">⚠ sem alternativa correta marcada</p>' : ''}${q.tipo === 'num' && numKey(q.resposta, formaDe(q)) == null ? '<p class="warn small">⚠ resposta numérica inválida</p>' : ''}</div>
       <div class="it-side">
-        ${temSorteio(a) && formaDe(q).tipo === 'obj' ? `<span class="small">${nivelQ(q) ? `<span class="dif dif${nivelQ(q)}">${NIVEIS[nivelQ(q)]}</span>` : '<span class="dif dif0" title="Sem classificação: no sorteio conta como média">sem nível</span>'} <span class="muted">· sorteio</span></span>` : `<label class="inl small">Valor <input type="number" step="0.05" min="0" class="peso" data-ipeso="${ii}" value="${it.peso}"></label>`}
+        ${temSorteio(a) && formaDe(q).tipo !== 'obj' && a.sorteio.semFixas ? '<span class="small muted">fora da prova (só objetivas no sorteio)</span>' : temSorteio(a) && formaDe(q).tipo === 'obj' ? `<span class="small">${nivelQ(q) ? `<span class="dif dif${nivelQ(q)}">${NIVEIS[nivelQ(q)]}</span>` : '<span class="dif dif0" title="Sem classificação: no sorteio conta como média">sem nível</span>'} <span class="muted">· sorteio</span></span>` : `<label class="inl small">Valor <input type="number" step="0.05" min="0" class="peso" data-ipeso="${ii}" value="${it.peso}"></label>`}
         ${q.tipo !== 'dis' ? `<label class="inl small"><input type="checkbox" data-ianul="${ii}"${it.anulada ? ' checked' : ''}> Anulada</label>` : ''}
         <div class="row nowrap">
           <button class="btn sm ghost" data-act="it-up" data-i="${ii}" title="Subir"${ii ? '' : ' disabled'}>↑</button>
@@ -3717,6 +3721,7 @@ function bindView() {
         S.dirty = true; render();
       }
       if (el.dataset.sn != null) { if (a.pesoAuto) distribuirPesos(a); render(); }
+      if (el.dataset.s === 'fixas' && a.sorteio) { a.sorteio.semFixas = !el.checked; if (a.pesoAuto) distribuirPesos(a); S.dirty = true; render(); }
       if (el.dataset.sp != null) render();
       if (el.dataset.f === 'tipo') { setTipoGab(a.questoes[+el.closest('tr').dataset.q], el.value, a.versoes); S.dirty = true; render(); }
       if (el.dataset.f === 'k') { const q = a.questoes[+el.closest('tr').dataset.q]; q.k = Math.max(1, Math.min(MAX_VF, Math.round(+el.value) || 1)); q.gab = q.gab.map(g => g ? g.padEnd(q.k, '.').slice(0, q.k) : ''); S.dirty = true; render(); }
@@ -3732,6 +3737,7 @@ function bindView() {
     if (el.name === 'modo') { S.sheetOpts.modo = el.value; render(); }
     if (el.id === 'bf-disc') { S.bancoFiltro.disc = el.value; render(); }
     if (el.id === 'bf-dif') { S.bancoFiltro.dif = el.value; render(); }
+    if (el.id === 'bf-tipo') { S.bancoFiltro.tipo = el.value; render(); }
     if (el.id === 'ef-disc') { S.escFiltro.disc = el.value; render(); }
     if (el.id === 'ef-autor') { S.escFiltro.autor = el.value; render(); }
     if (el.id === 'cad-v') S.cadOpts.v = el.value;
@@ -3886,7 +3892,7 @@ async function act(name, b, e) {
         if (!out.itens.length) { toast('Adicione ao menos uma questão.', true); return; }
         if (out.itens.length > maxItens(out)) { toast('Máximo de ' + maxItens(out) + ' questões' + (temSorteio(out) ? ' na lista do sorteio.' : '. Para usar mais, ligue o sorteio de questões.'), true); return; }
         if (temSorteio(out)) {
-          const { por, fixos } = poolSorteio(out), n = out.sorteio.n || {};
+          const { por, fixosUsados: fixos } = poolSorteio(out), n = out.sorteio.n || {};
           const falta = [1, 2, 3].filter(k => (+n[k] || 0) > por[k].length);
           const tot = [1, 2, 3].reduce((x, k) => x + (+n[k] || 0), 0);
           if (falta.length) { toast('Sorteio: não há objetivas suficientes no nível ' + falta.map(k => NIVEIS[k].toLowerCase()).join(' e ') + '.', true); return; }
