@@ -285,6 +285,13 @@ input[type=checkbox],input[type=radio]{width:auto;margin:0 6px 0 0;accent-color:
 .me-chip[hidden]{display:none}
 .drive-chip{margin-left:auto;display:flex;align-items:center;gap:6px;padding:5px 10px;border-radius:20px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit;font-weight:500;font-size:13.5px;cursor:pointer;max-width:200px;flex:none}
 .drive-chip[hidden]{display:none}
+.dif{display:inline-block;font-size:11.5px;font-weight:600;padding:1px 8px;border-radius:10px;white-space:nowrap}
+.dif1{background:#dcfce7;color:#166534}.dif2{background:#fef3c7;color:#92400e}.dif3{background:#fee2e2;color:#991b1b}.dif0{background:var(--soft);color:var(--muted)}
+.sorteio .sort-t{max-width:560px}.sorteio .sort-t input{width:90px}.sorteio input.bad{border-color:#dc2626}
+.adapt-box{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:10px 0}
+.adapt-box summary{cursor:pointer}
+.adapt-en{margin:-4px 0 10px}.adapt-en summary{cursor:pointer;font-size:14px;margin-bottom:6px}.adapt-en textarea{width:100%}
+.sel-adapt{padding:3px 6px;font-size:13px}
 body.modo-aluno .main-nav,body.modo-aluno #me-chip,body.modo-aluno #drive-chip{display:none!important}
 body.modo-aluno .logo{pointer-events:none}
 .aluno-box{max-width:440px;margin:40px auto}
@@ -1192,6 +1199,9 @@ function buildCaderno(jsPDF, a, ctx) {
 
   ctx.copias.forEach((cp, vi) => {
     const v = cp.v;
+    // perfil da cópia: null (normal), 'ampliada' (letra maior), 'adaptada' (1 questão por página, mais espaço, menos alternativas) ou 'adaptada-ampliada' (as duas)
+    const pf = cp.perfil, E = perfilAmpl(pf) ? fonteAdapt(a) / 11 : 1, adp = perfilAdapt(pf), EI = Math.min(E, 1.6);
+    const S11 = 11 * E, S105 = 10.5 * E, S95 = 9.5 * E;
     if (vi) { newPage(); if (ctx.duplex && doc.getNumberOfPages() % 2 === 0) newPage(); }
     const pStart = doc.getNumberOfPages();
     // cabeçalho
@@ -1216,9 +1226,9 @@ function buildCaderno(jsPDF, a, ctx) {
     if (cp.numero != null) txt(String(cp.numero), X0 + 114, 42.6, 10, 'bold');
     y = 55;
     if (a.instrucoes && a.instrucoes.trim()) {
-      const ls = richLayout(doc, a.instrucoes, W, 9.5);
+      const ls = richLayout(doc, a.instrucoes, W, S95);
       doc.setTextColor(60);
-      ls.forEach(l => { need(lineH(9.5) + extraH(l)); drawRichLine(doc, l, X0, y, 9.5); y += lineH(9.5) + extraH(l); });
+      ls.forEach(l => { need(lineH(S95) + extraH(l)); drawRichLine(doc, l, X0, y, S95); y += lineH(S95) + extraH(l); });
       doc.setTextColor(0);
       y += 2;
     }
@@ -1230,38 +1240,41 @@ function buildCaderno(jsPDF, a, ctx) {
       const it = a.itens[ii], q = ctx.getQ(it.qid) || { enunciado: '(questão excluída do banco)', tipo: 'obj', alternativas: [] };
       const perm = permOf(a, v, ii, q);
       const pre = (i + 1) + '.';
-      const pesoTxt = a.mostrarPeso !== false ? ` **(${fmtPts(+it.peso || 0)})**` : '';
-      const IND = 7;
-      const enLines = richLayout(doc, (pesoTxt ? pesoTxt.trim() + ' ' : '') + (q.enunciado || ''), W - IND, 11);
+      const pesoTxt = a.mostrarPeso !== false ? ` **(${fmtPts(pesoItem(a, ii))})**` : '';
+      const IND = 7 * EI, WL = (formaDe(q).tipo === 'vf' ? 17 : 8) * EI;
+      const enunc = adp && q.enunciadoAdapt && q.enunciadoAdapt.trim() ? q.enunciadoAdapt : (q.enunciado || '');
+      const enLines = richLayout(doc, (pesoTxt ? pesoTxt.trim() + ' ' : '') + enunc, W - IND, S11);
       const fq = formaDe(q), isVF = fq.tipo === 'vf';
-      const altLines = fq.tipo === 'dis' || fq.tipo === 'num' ? [] : isVF ? perm.map(o => richLayout(doc, (q.itens[o] || {}).t || '', W - IND - 17, 10.5)) : perm.map(o => richLayout(doc, (q.alternativas || [])[o] || '', W - IND - 8, 10.5));
-      const notaLines = fq.tipo === 'num' ? richLayout(doc, '*' + instrNum(fq) + '*', W - IND, 9.5) : isVF ? richLayout(doc, '*' + INSTR_VF + '*', W - IND, 9.5) : [];
+      const altLines = fq.tipo === 'dis' || fq.tipo === 'num' ? [] : isVF ? perm.map(o => richLayout(doc, (q.itens[o] || {}).t || '', W - IND - WL, S105)) : perm.map(o => richLayout(doc, (q.alternativas || [])[o] || '', W - IND - WL, S105));
+      const notaLines = fq.tipo === 'num' ? richLayout(doc, '*' + instrNum(fq) + '*', W - IND, S95) : isVF ? richLayout(doc, '*' + INSTR_VF + '*', W - IND, S95) : [];
       let imgH = 0, imgW = 0;
-      if (q.img) { imgW = W * (q.imgLarg || 60) / 100; imgH = imgW * (q.imgH || 1) / (q.imgW || 1); if (imgH > 150) { imgW *= 150 / imgH; imgH = 150; } }
+      if (q.img) { const maxH = perfilAmpl(pf) ? 170 : 150; imgW = Math.min(W - IND, W * (q.imgLarg || 60) / 100 * E); imgH = imgW * (q.imgH || 1) / (q.imgW || 1); if (imgH > maxH) { imgW *= maxH / imgH; imgH = maxH; } }
+      const gapAlt = adp ? 4.5 : 1.2 * E, passoD = adp ? 11 : 7.5 * EI;
       const linhas = q.tipo === 'dis' ? (q.linhas == null ? 6 : q.linhas) : 0;
-      const hTot = somaLH(enLines, lineH(11)) + (imgH ? imgH + 4 : 0) + notaLines.length * lineH(9.5) + altLines.reduce((s, l) => s + somaLH(l, lineH(10.5)) + 1.2, 0) + linhas * 7.5 + 6;
-      if (y + Math.min(hTot, BOT - TOP) > BOT) newPage();
-      need(lineH(11) + extraH(enLines[0]));
-      txt(pre, X0, y + ((enLines[0] && enLines[0].up) || 0), 11, 'bold');
-      enLines.forEach((l, k) => { if (k) need(lineH(11) + extraH(l)); drawRichLine(doc, l, X0 + IND, y, 11); y += lineH(11) + extraH(l); });
+      const hTot = somaLH(enLines, lineH(S11)) + (imgH ? imgH + 4 : 0) + notaLines.length * lineH(S95) + altLines.reduce((s, l) => s + somaLH(l, lineH(S105)) + gapAlt, 0) + linhas * passoD + 6;
+      if (adp && i > 0) newPage();
+      else if (y + Math.min(hTot, BOT - TOP) > BOT) newPage();
+      need(lineH(S11) + extraH(enLines[0]));
+      txt(pre, X0, y + ((enLines[0] && enLines[0].up) || 0), S11, 'bold');
+      enLines.forEach((l, k) => { if (k) need(lineH(S11) + extraH(l)); drawRichLine(doc, l, X0 + IND, y, S11); y += lineH(S11) + extraH(l); });
       if (q.img) {
         y += 1; need(imgH + 2);
         try { doc.addImage(q.img, q.img.startsWith('data:image/png') ? 'PNG' : 'JPEG', X0 + IND + (W - IND - imgW) / 2, y, imgW, imgH); } catch (e) { }
-        y += imgH + 3;
+        y += imgH + 3 + Math.max(0, (S105 - 10.5) * PT * 0.75);   // letra maior sobe mais acima da linha de base
       }
-      y += 1;
-      if (notaLines.length) { doc.setTextColor(70); notaLines.forEach(l => { need(lineH(9.5)); drawRichLine(doc, l, X0 + IND, y, 9.5); y += lineH(9.5); }); doc.setTextColor(0); y += 1; }
+      y += adp ? 3 : 1;
+      if (notaLines.length) { doc.setTextColor(70); notaLines.forEach(l => { need(lineH(S95)); drawRichLine(doc, l, X0 + IND, y, S95); y += lineH(S95); }); doc.setTextColor(0); y += 1; }
       altLines.forEach((ls, j) => {
-        need(lineH(10.5) + extraH(ls[0]));
+        need(lineH(S105) + extraH(ls[0]));
         const yl = y + ((ls[0] && ls[0].up) || 0);
-        if (isVF) { txt(SUBL[j] + ')', X0 + IND, yl, 10.5, 'bold'); txt('(      )', X0 + IND + 6, yl, 10.5); }
-        else txt(LETRAS[j] + ')', X0 + IND, yl, 10.5, 'bold');
-        ls.forEach((l, k) => { if (k) need(lineH(10.5) + extraH(l)); drawRichLine(doc, l, X0 + IND + (isVF ? 17 : 8), y, 10.5); y += lineH(10.5) + extraH(l); });
-        y += 1.2;
+        if (isVF) { txt(SUBL[j] + ')', X0 + IND, yl, S105, 'bold'); txt('(      )', X0 + IND + 6 * EI, yl, S105); }
+        else txt(LETRAS[j] + ')', X0 + IND, yl, S105, 'bold');
+        ls.forEach((l, k) => { if (k) need(lineH(S105) + extraH(l)); drawRichLine(doc, l, X0 + IND + WL, y, S105); y += lineH(S105) + extraH(l); });
+        y += gapAlt;
       });
       if (linhas) {
         y += 2; doc.setDrawColor(185); doc.setLineWidth(0.2);
-        for (let k = 0; k < linhas; k++) { need(7.5); y += 7.5; doc.line(X0 + IND, y, X1, y); }
+        for (let k = 0; k < linhas; k++) { need(passoD); y += passoD; doc.line(X0 + IND, y, X1, y); }
         doc.setDrawColor(0); y += 2;
       }
       y += 5;
@@ -1270,7 +1283,7 @@ function buildCaderno(jsPDF, a, ctx) {
     if (cp.folha) {
       newPage();
       if (ctx.duplex && doc.getNumberOfPages() % 2 === 0) newPage();
-      drawSheet(doc, a, ctx.folhaOpts(cp));
+      if (folhaNoCabecalho(a)) folhaCabSozinha(doc, a, ctx, cp); else drawSheet(doc, a, ctx.folhaOpts(cp));
       if (ctx.duplex) newPage();
     }
   });
@@ -1296,29 +1309,31 @@ function buildGabaritoProf(jsPDF, a, ctx) {
   doc.setFont('LS', 'normal'); doc.setFontSize(10);
   doc.text(fitTxt(doc, [a.titulo, a.disciplina, ctx.dataFmt, a.codigo ? 'código ' + a.codigo : ''].filter(Boolean).join(' · '), 174), 18, 27);
   const n = a.questoes.length, nv = ctx.nv || a.versoes || 1;
+  const lista = ctx.vers || Array.from({ length: nv }, (_, i) => i), NL = lista.length;
   const POR = 5;                                   // versões por bloco de colunas
   let y = 38;
-  for (let g0 = 0; g0 < nv; g0 += POR) {
-    const g1 = Math.min(nv, g0 + POR), colW = Math.min(40, 162 / (g1 - g0));
+  for (let g0 = 0; g0 < NL; g0 += POR) {
+    const g1 = Math.min(NL, g0 + POR), colW = Math.min(40, 162 / (g1 - g0));
     if (y + 12 + n * 5.6 > 285 && y > 40) { doc.addPage(); y = 20; }
     doc.setFont('LS', 'bold'); doc.setFontSize(9.5);
     doc.text('Nº', 18, y);
-    for (let v = g0; v < g1; v++) doc.text(nv > 1 ? 'Versão ' + vlabel(a, v) : 'Resposta', 30 + (v - g0) * colW, y);
+    for (let c = g0; c < g1; c++) doc.text(NL > 1 ? 'Versão ' + vlabel(a, lista[c]) : 'Resposta', 30 + (c - g0) * colW, y);
     y += 2; doc.setLineWidth(0.3); doc.line(18, y, 192, y); y += 5;
     for (let i = 0; i < n; i++) {
       if (y > 282) { doc.addPage(); y = 20; }
       doc.setFont('LS', 'bold'); doc.text(String(i + 1), 18, y); doc.setFont('LS', 'normal');
-      for (let v = g0; v < g1; v++) {
-        const s = slot(a, v, i);
+      for (let c = g0; c < g1; c++) {
+        const s = slot(a, lista[c], i);
         const t = fmtChave(s);
         const orig = isBanco(a) ? '  (q' + (s.item + 1) + ')' : '';
-        doc.text(t + orig, 30 + (v - g0) * colW, y);
+        doc.text(t + orig, 30 + (c - g0) * colW, y);
       }
       y += 5.6;
       if (i % 5 === 4) { doc.setDrawColor(225); doc.line(18, y - 3.6, 192, y - 3.6); doc.setDrawColor(0); }
     }
     y += 8;
   }
+  if (isBanco(a) && (a.adaptadas || []).length && ctx.vers) { doc.setFontSize(8); doc.setTextColor(110); doc.text('Versões com A = provas adaptadas (menos alternativas).', 18, Math.min(y + 9, 293)); doc.setTextColor(0); }
   if (isBanco(a) && nv > 1) { doc.setFontSize(8); doc.setTextColor(110); doc.text(a.embTodas ? '(qN) = número da questão na lista original' : '(qN) = número da questão na versão A', 18, Math.min(y + 4, 290)); }
   return doc;
 }
@@ -1374,6 +1389,36 @@ function drawAnswerBox(doc, aval, L, opts) {
   });
 }
 
+// página só com o cabeçalho e o quadro de respostas (mesma geometria do caderno com a folha no cabeçalho):
+// usada nas provas ampliadas/adaptadas dessas avaliações, para a foto ser lida do mesmo jeito
+function folhaCabSozinha(doc, a, ctx, cp) {
+  const L = sheetLayout(a), X0 = 15, X1 = 195, v = cp.v;
+  const txt = (s, x, y, size, style, align) => {
+    doc.setFontSize(size); s = String(s == null ? '' : s);
+    const w = segWidth(doc, { t: s, b: style === 'bold' }, size);
+    let cx = align === 'center' ? x - w / 2 : align === 'right' ? x - w : x;
+    for (const p of fontPieces(s)) { doc.setFont(p.fb ? 'DV' : 'LS', p.fb ? 'normal' : style || 'normal'); doc.text(p.t, cx, y); cx += doc.getTextWidth(p.t); }
+  };
+  const fit = (s, size, maxW, style) => { s = String(s || ''); while (s && segWidth(doc, { t: s, b: style === 'bold' }, size) > maxW) s = s.slice(0, -1); return s; };
+  doc.setTextColor(0); doc.setDrawColor(0);
+  txt(fit(ctx.cfg.instituicao, 11, 135, 'bold'), X0, 20.5, 11, 'bold');
+  txt('Professor(a): ' + (ctx.cfg.professor || ''), X0, 25.5, 9);
+  txt('Disciplina: ' + fit(a.disciplina, 9, 110), X0, 30, 9);
+  txt(fit('FOLHA DE RESPOSTAS · ' + (a.titulo || '') + (multiVersao(a) ? '  ·  Versão ' + vlabel(a, v) : ''), 9.5, 140, 'bold'), X0, 34.8, 9.5, 'bold');
+  txt('Aluno(a):', X0, 41.5, 9);
+  doc.setLineWidth(0.25); doc.line(X0 + 15, 42, 112, 42);
+  if (cp.nome) txt(fit(cp.nome, 10, 94, 'bold'), X0 + 16, 41.2, 10, 'bold');
+  txt('Turma:', 115, 41.5, 9); doc.line(126, 42, 158, 42);
+  if (ctx.turmaNome) txt(fit(ctx.turmaNome, 9, 31), 127, 41.2, 9);
+  doc.setLineWidth(0.3); doc.rect(162, 17, 33, 18, 'S');
+  txt('Nota', 178.5, 21, 8.5, 'bold', 'center');
+  txt('Data: ' + (ctx.dataFmt || ''), 162, 41.5, 9);
+  drawAnswerBox(doc, a, L, { numero: cp.numero, versao: multiVersao(a) ? v : null });
+  if (cp.codigo) txt('Código: ' + cp.codigo, L.box.x1, L.box.y1 + 4.6, 9.5, 'bold', 'right');
+  doc.setTextColor(90);
+  txt('Marque aqui as respostas das questões do caderno. Para corrigir, fotografe esta página.', X0, L.box.y1 + 12, 9);
+  doc.setTextColor(0);
+}
 function buildCadernoCab(jsPDF, a, ctx) {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   registerFonts(doc);
@@ -1448,7 +1493,7 @@ function buildCadernoCab(jsPDF, a, ctx) {
     ordemDe(a, v).forEach((ii, i) => {
       const it = a.itens[ii], q = ctx.getQ(it.qid) || { enunciado: '(questão excluída do banco)', tipo: 'obj', alternativas: [] };
       const perm = permOf(a, v, ii, q);
-      const head = '**Q.' + (i + 1) + (a.mostrarPeso !== false ? ' (' + fmt(+it.peso || 0, 2) + ')' : '') + '** – ';
+      const head = '**Q.' + (i + 1) + (a.mostrarPeso !== false ? ' (' + fmt(pesoItem(a, ii), 2) + ')' : '') + '** – ';
       const fs = 10, fa = 9.8, IND = 10;
       const en = richLayout(doc, head + (q.enunciado || ''), CW, fs);
       const fq = formaDe(q);
@@ -1940,7 +1985,8 @@ function shuffle(arr, r) { for (let i = arr.length - 1; i > 0; i--) { const j = 
 const _versCache = new Map();
 function _qsDe(a) { return a.itens.map(it => Store.get(it.qid) || { tipo: 'obj', alternativas: [] }); }
 function ordemDe(a, v) {
-  v = v || 0;
+  v = vBase(v || 0);
+  if (temSorteio(a)) return ordemSorteio(a, v);
   const qids = a.itens.map(x => x.qid).join(',');
   const qs = _qsDe(a);
   const guardada = a.questoes && a.questoes.length === a.itens.length;
@@ -1963,29 +2009,84 @@ function ordemDe(a, v) {
 }
 function permOf(a, v, ii, q) {
   v = v || 0;
+  const ad = ehAdapt(v); v = vBase(v);
   const k = q && q.tipo === 'vf' ? (q.itens || []).length : q && q.tipo === 'num' ? 0 : ((q && q.alternativas) || []).length;
   const it = a.itens[ii] || {};
   const p = [...Array(k).keys()];
   if (q && (v > 0 || a.embTodas) && a.embA && !q.fixarAlt && q.tipo !== 'dis' && k > 1) shuffle(p, rngFrom(a.seed + ':' + v + ':alt:' + it.qid));
+  // prova adaptada: fica a(s) correta(s) e alguns distratores (sempre os mesmos para a questão)
+  if (ad && q && formaDe(q).tipo === 'obj') {
+    const nA = nAltAdapt(a);
+    if (k > nA) {
+      const cor = new Set((q.corretas || []).filter(o => o < k));
+      const dist = shuffle([...Array(k).keys()].filter(o => !cor.has(o)), rngFrom(a.seed + ':adapt:' + it.qid));
+      const fica = new Set([...cor, ...dist.slice(0, Math.max(0, nA - cor.size))]);
+      return p.filter(o => fica.has(o));
+    }
+  }
   return p;
 }
 // atualiza o tipo de cada posição da folha e o nº de alternativas (as discursivas não mudam de lugar)
 function gerarVersoes(a) {
   const qs = _qsDe(a);
   delete a.ordem; delete a.altPerm;
-  a.questoes = qs.map(q => formaDe(q));
+  a.questoes = temSorteio(a) ? ordemDe(a, 0).map(ii => formaDe(qs[ii])) : qs.map(q => formaDe(q));
   a.nAlt = Math.min(5, Math.max(2, ...qs.filter(q => formaDe(q).tipo === 'obj').map(q => (q.alternativas || []).length), 2));
   return a;
 }
 const multiVersao = a => isBanco(a) || (a.versoes || 1) > 1;
 // quantas versões existem de fato (banco: as que já foram impressas; null = ainda não sabemos)
 const nVersoesValidas = a => isBanco(a) ? (a.ultimasVersoes > 0 ? a.ultimasVersoes : null) : (a.versoes || 1);
-const versaoValida = (a, v) => { if (v == null) return false; const n = nVersoesValidas(a); return Number.isInteger(v) && v >= 0 && (n == null || v < n); };
-const vlabel = (a, v) => v == null ? '?' : isBanco(a) ? String(v + 1) : VLETRAS[v];
+const versaoValida = (a, v) => { if (v == null) return false; v = vBase(v); const n = nVersoesValidas(a); return Number.isInteger(v) && v >= 0 && (n == null || v < n); };
+const vlabel = (a, v) => v == null ? '?' : isBanco(a) ? String(vBase(v) + 1) + (ehAdapt(v) ? 'A' : '') : VLETRAS[v];
+// ---------- provas adaptadas: versão própria (v + ADAPT), com menos alternativas ----------
+const ADAPT = 2048;
+const ehAdapt = v => v != null && v >= ADAPT;
+const vBase = v => v != null && v >= ADAPT ? v - ADAPT : v;
+const nAltAdapt = a => Math.max(2, Math.min(4, +(a.adapt && a.adapt.nAlt) || 3));
+const fonteAdapt = a => Math.max(12, Math.min(28, +(a.adapt && a.adapt.fonte) || 16));
+// texto "5" ou "5A" -> nº interno da versão (null se vazio, NaN se inválido)
+function lerVersao(a, txt) {
+  const t = String(txt == null ? '' : txt).trim();
+  if (!t) return null;
+  const m = t.match(/^(\d{1,4})\s*([aA])?$/);
+  if (!m || +m[1] < 1) return NaN;
+  return +m[1] - 1 + (m[2] ? ADAPT : 0);
+}
+// ---------- dificuldade e sorteio ----------
+const NIVEIS = { 1: 'Fácil', 2: 'Média', 3: 'Difícil' };
+const nivelQ = q => [1, 2, 3].includes(+(q && q.dif)) ? +q.dif : 0;      // 0 = sem classificação
+const nivelSort = q => nivelQ(q) || 2;                                    // no sorteio, sem classificação conta como média
+const temSorteio = a => !!(a && a.modo === 'banco' && a.sorteio && a.sorteio.ativo);
+function pesoItem(a, ii) {
+  const it = a.itens[ii] || {};
+  if (temSorteio(a)) { const q = Store.get(it.qid); if (q && formaDe(q).tipo === 'obj') return +(a.sorteio.peso || {})[nivelSort(q)] || 0; }
+  return +it.peso || 0;
+}
+// objetivas disponíveis em cada nível (índices em a.itens)
+function poolSorteio(a) {
+  const por = { 1: [], 2: [], 3: [] }, fixos = [];
+  _qsDe(a).forEach((q, ii) => formaDe(q).tipo === 'obj' ? por[nivelSort(q)].push(ii) : fixos.push(ii));
+  return { por, fixos };
+}
+function ordemSorteio(a, v) {
+  const qs = _qsDe(a), Sx = a.sorteio, qids = a.itens.map(x => x.qid).join(',');
+  const key = ['s', a.seed, v, qids, JSON.stringify(Sx.n || {}), a.embQ, qs.map(q => nivelSort(q) + formaKey(formaDe(q))).join(',')].join('|');
+  if (_versCache.has(key)) return _versCache.get(key);
+  const { por, fixos } = poolSorteio(a);
+  const r = rngFrom(a.seed + ':' + v + ':sorteio:' + qids);
+  const esc = [];
+  [1, 2, 3].forEach(n => esc.push(...shuffle(por[n].slice(), r).slice(0, Math.max(0, Math.min(+(Sx.n || {})[n] || 0, por[n].length)))));
+  if (a.embQ) shuffle(esc, rngFrom(a.seed + ':' + v + ':ordemS:' + qids)); else esc.sort((x, y) => x - y);
+  const ord = [...esc, ...fixos];
+  if (_versCache.size > 5000) _versCache.clear();
+  _versCache.set(key, ord);
+  return ord;
+}
 function itemInfo(a, ii) {
   if (!isBanco(a)) { const q = a.questoes[ii] || {}; return Object.assign({ peso: +q.peso || 0, anulada: !!q.anulada, nAlt: a.nAlt || 5 }, formaDe(q)); }
   const it = a.itens[ii] || {}, q = Store.get(it.qid) || {};
-  return Object.assign({ peso: +it.peso || 0, anulada: !!it.anulada, nAlt: (q.alternativas || []).length || 5 }, formaDe(q));
+  return Object.assign({ peso: pesoItem(a, ii), anulada: !!it.anulada, nAlt: (q.alternativas || []).length || 5 }, formaDe(q));
 }
 // o que está na posição i da folha, na versão v
 function slot(a, v, i) {
@@ -2002,7 +2103,7 @@ function slot(a, v, i) {
   if (q && f.tipo === 'obj' && formaDe(q).tipo === 'obj') key = perm.map((o, j) => (q.corretas || []).includes(o) ? LETRAS[j] : '').join('');
   else if (q && f.tipo === 'vf' && q.tipo === 'vf') key = perm.map(o => (q.itens[o] || {}).v ? 'V' : 'F').join('');
   else if (q && f.tipo === 'num' && q.tipo === 'num') key = numKey(q.resposta, f) || '';
-  return Object.assign({ item: ii, peso: +it.peso || 0, anulada: !!it.anulada, key, perm }, f);
+  return Object.assign({ item: ii, peso: pesoItem(a, ii), anulada: !!it.anulada, key, perm }, f);
 }
 function semGabarito(a) {
   if (isBanco(a)) return a.itens.filter(it => {
@@ -2021,6 +2122,13 @@ function gabIncompleto(q, nv) {
   return gs.some(g => !g);
 }
 function distribuirPesos(a) {
+  if (temSorteio(a)) {
+    const n = ordemSorteio(a, 0).length; if (!n) return;
+    const base = Math.round(a.valor / n * 100) / 100;
+    a.sorteio.peso = { 1: base, 2: base, 3: base };
+    a.itens.forEach(it => it.peso = base);
+    return;
+  }
   const list = isBanco(a) ? a.itens : a.questoes, n = list.length;
   if (!n) return;
   const base = Math.floor((a.valor / n) * 100) / 100;
@@ -2030,22 +2138,24 @@ function distribuirPesos(a) {
 
 // ---------- página do banco ----------
 function viewBanco() {
-  const f = S.bancoFiltro || (S.bancoFiltro = { txt: '', disc: '' });
+  const f = S.bancoFiltro || (S.bancoFiltro = { txt: '', disc: '', dif: '' });
   const all = questoesBanco();
   const usos = {};
   avals().filter(isBanco).forEach(a => a.itens.forEach(it => usos[it.qid] = (usos[it.qid] || 0) + 1));
   const t = f.txt.trim().toLowerCase();
-  const list = all.filter(q => (!f.disc || q.disciplina === f.disc) && (!t || (richPlain(q.enunciado) + ' ' + (q.assunto || '') + ' ' + (q.alternativas || []).join(' ') + ' ' + (q.itens || []).map(x => x.t).join(' ')).toLowerCase().includes(t)));
+  const list = all.filter(q => (!f.disc || q.disciplina === f.disc) && (!f.dif || String(nivelQ(q)) === f.dif) && (!t || (richPlain(q.enunciado) + ' ' + (q.assunto || '') + ' ' + (q.alternativas || []).join(' ') + ' ' + (q.itens || []).map(x => x.t).join(' ')).toLowerCase().includes(t)));
   return `<div class="head"><div><h1>Banco de questões</h1><p class="muted">Suas questões ficam aqui para reaproveitar em outras provas.</p></div>
     <button class="btn primary" data-act="nova-questao">+ Nova questão</button></div>
     ${all.length ? `<div class="filters card"><input id="bf-txt" placeholder="Buscar no enunciado, alternativas ou assunto…" value="${esc(f.txt)}">
       <select id="bf-disc"><option value="">Todas as disciplinas</option>${disciplinas().map(d => `<option${d === f.disc ? ' selected' : ''}>${esc(d)}</option>`).join('')}</select>
+      ${selDif('bf-dif', f.dif)}
       <span class="muted small">${list.length} de ${all.length}</span></div>` : ''}
     <div class="qlist">${list.slice(0, 300).map(q => qCard(q, usos[q.id] || 0)).join('') || (all.length ? '<p class="muted">Nenhuma questão encontrada.</p>' : `<div class="empty card"><p>Nenhuma questão ainda. Crie questões aqui ou direto dentro de uma avaliação.</p><button class="btn primary" data-act="nova-questao">Escrever primeira questão</button></div>`)}</div>`;
 }
+const selDif = (id, val) => `<select id="${id}"><option value="">Todas as dificuldades</option>${[1, 2, 3].map(n => `<option value="${n}"${String(val) === String(n) ? ' selected' : ''}>${NIVEIS[n]}</option>`).join('')}<option value="0"${val === '0' ? ' selected' : ''}>Sem classificação</option></select>`;
 function qCard(q, usos, extra) {
   return `<div class="card qitem">
-    <div class="qi-top"><span class="tag">${TIPOS[formaDe(q).tipo]}</span>${q.disciplina ? `<span class="muted small">${esc(q.disciplina)}</span>` : ''}${q.assunto ? `<span class="chip">${esc(q.assunto)}</span>` : ''}${usos ? `<span class="muted small">usada em ${usos} prova${usos > 1 ? 's' : ''}</span>` : ''}</div>
+    <div class="qi-top"><span class="tag">${TIPOS[formaDe(q).tipo]}</span>${nivelQ(q) ? `<span class="dif dif${nivelQ(q)}">${NIVEIS[nivelQ(q)]}</span>` : ''}${q.enunciadoAdapt ? '<span class="chip" title="Tem enunciado adaptado">adaptada</span>' : ''}${q.disciplina ? `<span class="muted small">${esc(q.disciplina)}</span>` : ''}${q.assunto ? `<span class="chip">${esc(q.assunto)}</span>` : ''}${usos ? `<span class="muted small">usada em ${usos} prova${usos > 1 ? 's' : ''}</span>` : ''}</div>
     ${qPreview(q, true)}
     <div class="row end">${extra || `${Escola.meus.has(q.id) ? `<button class="btn sm ghost" data-act="q-descompart" data-id="${q.id}" title="Tirar do banco da escola">✓ Compartilhada</button>` : Escola.nuvem() ? `<button class="btn sm ghost" data-act="q-compart" data-id="${q.id}" title="Compartilhar com os professores da escola">Compartilhar</button>` : ''}<button class="btn sm ghost" data-act="dup-questao" data-id="${q.id}">Duplicar</button><button class="btn sm ghost danger-t" data-act="del-questao" data-id="${q.id}">Excluir</button><button class="btn sm" data-act="edit-questao" data-id="${q.id}">Editar</button>`}</div>
   </div>`;
@@ -2075,6 +2185,7 @@ function editarQuestao(orig, onSaved) {
           <label>Assunto<input data-k="assunto" value="${esc(qd.assunto)}" placeholder="ex.: Lei de Coulomb"></label>
         </div>
         <datalist id="dl-disc">${disciplinas().map(d => `<option value="${esc(d)}">`).join('')}</datalist>
+        <div class="row" style="margin-top:0"><label class="inl">Dificuldade <select data-k="dif"><option value="0">— sem classificação —</option>${[1, 2, 3].map(n => `<option value="${n}"${nivelQ(qd) === n ? ' selected' : ''}>${NIVEIS[n]}</option>`).join('')}</select></label><span class="muted small">usada no sorteio de questões</span></div>
         <div class="toolbar">
           <button data-fmt="b" title="Negrito"><b>B</b></button><button data-fmt="i" title="Itálico"><i>I</i></button>
           <button data-fmt="sup" title="Sobrescrito (expoente)">x²</button><button data-fmt="sub" title="Subscrito (índice)">x₂</button>
@@ -2082,6 +2193,8 @@ function editarQuestao(orig, onSaved) {
           <span class="sep"></span>${SIMBOLOS.map(s => `<button data-sym="${s}">${s}</button>`).join('')}
         </div>
         <label>Enunciado<textarea data-k="enunciado" rows="6" placeholder="Escreva o enunciado. Dica: cole uma imagem aqui com Ctrl+V.">${esc(qd.enunciado)}</textarea></label>
+        <details class="adapt-en"${qd.enunciadoAdapt ? ' open' : ''}><summary>Enunciado adaptado <span class="muted small">(opcional — usado só na prova adaptada)</span></summary>
+          <textarea data-k="enunciadoAdapt" rows="4" placeholder="Versão mais curta ou mais simples do enunciado, para alunos de inclusão. Se ficar em branco, a prova adaptada usa o enunciado normal.">${esc(qd.enunciadoAdapt || '')}</textarea></details>
         <div class="imgrow">
           ${qd.img ? `<img src="${esc(imgSegura(qd.img))}"><label class="inl">Largura<select data-k="imgLarg">${[25, 40, 60, 80, 100].map(p => `<option value="${p}"${(qd.imgLarg || 60) === p ? ' selected' : ''}>${p}%</option>`).join('')}</select></label><button class="btn sm ghost danger-t" data-img-del>Remover imagem</button>`
       : `<label class="btn sm">🖼 Adicionar imagem<input type="file" accept="image/*" data-img hidden></label><span class="muted small">gráfico, circuito, figura…</span>`}
@@ -2140,6 +2253,7 @@ function editarQuestao(orig, onSaved) {
   box.addEventListener('input', e => {
     const el = e.target; dirty = true;
     if (el.dataset.k) { qd[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? +el.value : el.value; }
+    if (el.dataset.k === 'dif') { if (+el.value) qd.dif = +el.value; else delete qd.dif; }
     if (el.dataset.alt != null) { qd.alternativas[+el.dataset.alt] = el.value; autosize(); }
     if (el.dataset.vft != null) { qd.itens[+el.dataset.vft].t = el.value; autosize(); }
     if (el.dataset.numresp != null) { qd.respTxt = el.value; qd.resposta = parseNum(el.value); }
@@ -2243,12 +2357,12 @@ async function imagemParaDataURL(file) {
 // ---------- seletor do banco (modal) ----------
 function escolherDoBanco(jaUsadas, disc, onAdd) {
   const sel = new Set();
-  const f = { txt: '', disc: disc || '' };
+  const f = { txt: '', disc: disc || '', dif: '' };
   const draw = () => {
     const t = f.txt.trim().toLowerCase();
-    const list = questoesBanco().filter(q => !jaUsadas.has(q.id) && (!f.disc || q.disciplina === f.disc) && (!t || (richPlain(q.enunciado) + ' ' + (q.assunto || '')).toLowerCase().includes(t)));
+    const list = questoesBanco().filter(q => !jaUsadas.has(q.id) && (!f.disc || q.disciplina === f.disc) && (!f.dif || String(nivelQ(q)) === f.dif) && (!t || (richPlain(q.enunciado) + ' ' + (q.assunto || '')).toLowerCase().includes(t)));
     return `<div class="row between"><h3>Adicionar do banco de questões</h3><button class="btn ghost sm" data-close>✕</button></div>
-      <div class="filters"><input id="pk-txt" placeholder="Buscar…" value="${esc(f.txt)}"><select id="pk-disc"><option value="">Todas as disciplinas</option>${disciplinas().map(d => `<option${d === f.disc ? ' selected' : ''}>${esc(d)}</option>`).join('')}</select></div>
+      <div class="filters"><input id="pk-txt" placeholder="Buscar…" value="${esc(f.txt)}"><select id="pk-disc"><option value="">Todas as disciplinas</option>${disciplinas().map(d => `<option${d === f.disc ? ' selected' : ''}>${esc(d)}</option>`).join('')}</select>${selDif('pk-dif', f.dif)}${list.length ? `<button class="btn sm ghost" data-pk-todas>Selecionar as ${list.length}</button>` : ''}</div>
       <div class="pick">${list.map(q => `<label class="pick-it${sel.has(q.id) ? ' on' : ''}"><input type="checkbox" data-pick="${q.id}"${sel.has(q.id) ? ' checked' : ''}><div>${qCard(q, 0, ' ')}</div></label>`).join('') || '<p class="muted">Nenhuma questão disponível' + (questoesBanco().length ? ' com esse filtro.' : '. Crie questões primeiro.') + '</p>'}</div>
       <div class="row end"><span class="muted small">${sel.size} selecionada(s)</span><button class="btn primary" data-add>Adicionar à prova</button></div>`;
   };
@@ -2258,11 +2372,34 @@ function escolherDoBanco(jaUsadas, disc, onAdd) {
   box.addEventListener('input', e => { if (e.target.id === 'pk-txt') { f.txt = e.target.value; const p = e.target.selectionStart; redraw(); const i = box.querySelector('#pk-txt'); i.focus(); i.setSelectionRange(p, p); } });
   box.addEventListener('change', e => {
     if (e.target.id === 'pk-disc') { f.disc = e.target.value; redraw(); }
+    if (e.target.id === 'pk-dif') { f.dif = e.target.value; redraw(); }
     if (e.target.dataset.pick) { const id = e.target.dataset.pick; e.target.checked ? sel.add(id) : sel.delete(id); redraw(); }
   });
-  box.addEventListener('click', e => { if (e.target.closest('[data-add]')) { if (!sel.size) { toast('Selecione ao menos uma questão.', true); return; } onAdd([...sel]); m.remove(); } });
+  box.addEventListener('click', e => { if (e.target.closest('[data-pk-todas]')) { box.querySelectorAll('[data-pick]').forEach(c => sel.add(c.dataset.pick)); redraw(); return; } if (e.target.closest('[data-add]')) { if (!sel.size) { toast('Selecione ao menos uma questão.', true); return; } onAdd([...sel]); m.remove(); } });
 }
 
+// ---------- sorteio de questões por dificuldade ----------
+const maxItens = a => temSorteio(a) ? 300 : SHEET.maxQ;
+function caixaSorteio(a) {
+  const on = temSorteio(a);
+  const intro = `<p class="muted small">Coloque nesta prova mais questões do que vão cair (ex.: 25) e escolha quantas sortear de cada nível de dificuldade (ex.: 5 fáceis, 7 médias e 3 difíceis). Além de embaralhar, cada versão terá questões diferentes — todas com a mesma quantidade de cada nível e o mesmo valor total.</p>`;
+  if (!on) return `<div class="card sorteio"><label class="inl"><input type="checkbox" data-s="ativo"> <b>Sortear questões diferentes para cada versão</b></label>${intro}</div>`;
+  const Sx = a.sorteio, { por, fixos } = poolSorteio(a);
+  const semClass = _qsDe(a).filter(q => formaDe(q).tipo === 'obj' && !nivelQ(q)).length;
+  const total = [1, 2, 3].reduce((x, n) => x + Math.min(+Sx.n[n] || 0, por[n].length), 0);
+  const falta = [1, 2, 3].filter(n => (+Sx.n[n] || 0) > por[n].length);
+  return `<div class="card sorteio"><label class="inl"><input type="checkbox" data-s="ativo" checked> <b>Sortear questões diferentes para cada versão</b></label>${intro}
+    <div class="tblwrap"><table class="tbl sort-t"><thead><tr><th>Nível</th><th>Objetivas na lista</th><th>Sortear por versão</th><th>Valor de cada</th></tr></thead><tbody>
+    ${[1, 2, 3].map(n => `<tr><td><span class="dif dif${n}">${NIVEIS[n]}</span></td><td class="num">${por[n].length}</td>
+      <td><input type="number" min="0" max="${por[n].length}" data-sn="${n}" value="${+Sx.n[n] || 0}" class="peso${(+Sx.n[n] || 0) > por[n].length ? ' bad' : ''}"></td>
+      <td><input type="number" step="0.05" min="0" data-sp="${n}" value="${+Sx.peso[n] || 0}" class="peso"></td></tr>`).join('')}
+    </tbody></table></div>
+    <p class="small">Cada versão terá <b>${total}</b> objetiva(s) sorteada(s)${fixos.length ? ` + <b>${fixos.length}</b> fixa(s) — discursivas, V ou F e numéricas entram em todas as versões` : ''}: <b>${total + fixos.length}</b> questões, valendo <b>${fmt2(totalPts(a))}</b>.</p>
+    ${falta.length ? `<p class="warn small">Não há objetivas suficientes no nível ${falta.map(n => NIVEIS[n].toLowerCase()).join(' e ')}.</p>` : ''}
+    ${semClass ? `<p class="warn small">${semClass} objetiva(s) sem dificuldade contam como <b>Média</b>. Para classificar, clique em <b>Editar</b> na questão.</p>` : ''}
+    ${total + fixos.length > SHEET.maxQ ? `<p class="warn small">Cada versão pode ter no máximo ${SHEET.maxQ} questões.</p>` : ''}
+  </div>`;
+}
 // ---------- seção de questões no editor da avaliação ----------
 function secaoItens(a) {
   const tot = totalPts(a);
@@ -2276,7 +2413,7 @@ function secaoItens(a) {
       <div class="it-body">${qPreview(q, true)}
         ${formaDe(q).tipo === 'obj' && !(q.corretas || []).length ? '<p class="warn small">⚠ sem alternativa correta marcada</p>' : ''}${q.tipo === 'num' && numKey(q.resposta, formaDe(q)) == null ? '<p class="warn small">⚠ resposta numérica inválida</p>' : ''}</div>
       <div class="it-side">
-        <label class="inl small">Valor <input type="number" step="0.05" min="0" class="peso" data-ipeso="${ii}" value="${it.peso}"></label>
+        ${temSorteio(a) && formaDe(q).tipo === 'obj' ? `<span class="small">${nivelQ(q) ? `<span class="dif dif${nivelQ(q)}">${NIVEIS[nivelQ(q)]}</span>` : '<span class="dif dif0" title="Sem classificação: no sorteio conta como média">sem nível</span>'} <span class="muted">· sorteio</span></span>` : `<label class="inl small">Valor <input type="number" step="0.05" min="0" class="peso" data-ipeso="${ii}" value="${it.peso}"></label>`}
         ${q.tipo !== 'dis' ? `<label class="inl small"><input type="checkbox" data-ianul="${ii}"${it.anulada ? ' checked' : ''}> Anulada</label>` : ''}
         <div class="row nowrap">
           <button class="btn sm ghost" data-act="it-up" data-i="${ii}" title="Subir"${ii ? '' : ' disabled'}>↑</button>
@@ -2291,8 +2428,8 @@ function secaoItens(a) {
       ${tmp.questoes.map((_, i) => `<tr><td class="num">${i + 1}</td>${Array.from({ length: vs }, (_, v) => { const s = slot(tmp, v, i); return `<td>${s.tipo === 'dis' ? '<span class="muted">disc.</span>' : `<b>${s.key ? esc(s.tipo === 'obj' ? s.key.split('').join('/') : fmtChave(s)) : '?'}</b>`} <span class="muted small">(q${s.item + 1})</span></td>`; }).join('')}</tr>`).join('')}
       </tbody></table></div></div>` : '';
   const lim = limiteLinhas(tmp);
-  return `${lim ? `<div class="banner">${esc(lim)}</div>` : ''}<div class="card">
-      <div class="head sub"><div><h3>Questões da prova <span class="muted small">(${a.itens.length})</span></h3>
+  return `${lim ? `<div class="banner">${esc(lim)}</div>` : ''}${caixaSorteio(a)}<div class="card">
+      <div class="head sub"><div><h3>${temSorteio(a) ? 'Questões para o sorteio' : 'Questões da prova'} <span class="muted small">(${a.itens.length})</span></h3>
         <p class="muted small">Soma dos valores: <b id="soma" class="${Math.abs(tot - a.valor) > 0.001 ? 'warn' : ''}">${fmt2(tot)}</b> · valor da prova: ${fmt2(a.valor)}</p></div>
         <label class="inl small"><input type="checkbox" data-a="pesoAuto"${a.pesoAuto ? ' checked' : ''}> Distribuir o valor igualmente</label></div>
       <div class="items">${rows || '<p class="muted">Nenhuma questão ainda.</p>'}</div>
@@ -2533,7 +2670,7 @@ function escCard(x) {
     meu ? '<span class="muted small">Questão sua</span>' : copiada ? '<span class="ok small">✓ Já está nas suas questões</span>' : `<button class="btn sm" data-act="esc-copiar" data-autor="${esc(x.autor)}" data-id="${esc(x.qid)}">Copiar para minhas questões</button>`
   ].join('');
   return `<div class="card qitem">
-    <div class="qi-top"><span class="tag">${TIPOS[formaDe(q).tipo]}</span>${q.disciplina ? `<span class="muted small">${esc(q.disciplina)}</span>` : ''}${q.assunto ? `<span class="chip">${esc(q.assunto)}</span>` : ''}<span class="muted small autor">por ${esc(E.nomeDe(x.autor))}</span></div>
+    <div class="qi-top"><span class="tag">${TIPOS[formaDe(q).tipo]}</span>${nivelQ(q) ? `<span class="dif dif${nivelQ(q)}">${NIVEIS[nivelQ(q)]}</span>` : ''}${q.enunciadoAdapt ? '<span class="chip" title="Tem enunciado adaptado">adaptada</span>' : ''}${q.disciplina ? `<span class="muted small">${esc(q.disciplina)}</span>` : ''}${q.assunto ? `<span class="chip">${esc(q.assunto)}</span>` : ''}<span class="muted small autor">por ${esc(E.nomeDe(x.autor))}</span></div>
     ${qPreview(q, true)}
     <div class="row end">${btns}</div>
   </div>`;
@@ -2618,7 +2755,7 @@ function nomeAluno(aval, n) {
   const a = alunosDe(aval).find(x => x.n === +n);
   return a ? a.nome : 'Nº ' + n + (aval.turmaId ? ' (fora da lista)' : '');
 }
-const totalPts = aval => (aval.modo === 'banco' ? aval.itens : aval.questoes).reduce((s, q) => s + (+q.peso || 0), 0);
+const totalPts = aval => temSorteio(aval) ? ordemDe(aval, 0).reduce((s, ii) => s + pesoItem(aval, ii), 0) : (aval.modo === 'banco' ? aval.itens : aval.questoes).reduce((s, q) => s + (+q.peso || 0), 0);
 
 function grade(aval, rec) {
   const v = rec.versao == null ? 0 : rec.versao;
@@ -2768,6 +2905,7 @@ function viewTurmaEdit(id) {
     else { const t = Store.get(id); if (!t) return notFound(); S.draft = JSON.parse(JSON.stringify(t)); }
   }
   const t = S.draft;
+  if (!t.adaptMap) t.adaptMap = Object.fromEntries(t.alunos.filter(x => perfilAluno(x)).map(x => [normNome(x.nome), x.adapt]));
   const txt = t._txt != null ? t._txt : t.alunos.map(a => String(a.n).padStart(2, '0') + ' ' + a.nome + (a.email ? '; ' + a.email : '')).join('\n');
   const parsed = parseAlunos(txt);
   const dup = parsed.filter((a, i) => parsed.findIndex(b => b.n === a.n) !== i);
@@ -2786,7 +2924,8 @@ function viewTurmaEdit(id) {
         <h3>Prévia <span class="muted small">(${parsed.length} alunos${parsed.some(a => a.email) ? ', ' + parsed.filter(a => a.email).length + ' com e-mail' : ''})</span></h3>
         ${dup.length ? `<p class="warn">Número repetido: ${dup.map(a => a.n).join(', ')}</p>` : ''}
         ${big.length ? `<p class="warn">Use números de 1 a 99.</p>` : ''}
-        <table class="tbl"><tbody>${parsed.map(a => `<tr><td class="num">${String(a.n).padStart(2, '0')}</td><td>${esc(a.nome)}${a.email ? `<div class="muted small">${esc(a.email)}</div>` : ''}</td></tr>`).join('') || '<tr><td class="muted">—</td></tr>'}</tbody></table>
+        <p class="muted small">Na coluna <b>Prova</b>, escolha quem recebe prova com letra ampliada (baixa visão), prova adaptada (inclusão) ou as duas.</p>
+        <table class="tbl"><thead><tr><th>Nº</th><th>Aluno</th><th>Prova</th></tr></thead><tbody>${parsed.map(a => { const k = normNome(a.nome), pv = t.adaptMap[k] || ''; return `<tr><td class="num">${String(a.n).padStart(2, '0')}</td><td>${esc(a.nome)}${a.email ? `<div class="muted small">${esc(a.email)}</div>` : ''}</td><td><select class="sel-adapt" data-adapt="${esc(k)}"><option value="">Normal</option>${Object.entries(PERFIS).map(([k, l]) => `<option value="${k}"${pv === k ? ' selected' : ''}>${l}</option>`).join('')}</select></td></tr>`; }).join('') || '<tr><td class="muted" colspan="3">—</td></tr>'}</tbody></table>
       </div>
     </div>`;
 }
@@ -2924,6 +3063,22 @@ function viewAval(id) {
     ${body}`;
 }
 
+function caixaAdaptadas(a, co, al) {
+  const ad = Object.assign({ fonte: 16, nAlt: 3 }, a.adapt || {});
+  const conta = pf => al.filter(x => perfilAluno(x) === pf).length;
+  const nAmp = conta('ampliada'), nAdp = conta('adaptada'), nAA = conta('adaptada-ampliada');
+  const aberto = co.adOpen || nAmp || nAdp || nAA || co.amp || co.adp || co.adpAmp;
+  return `<details class="adapt-box"${aberto ? ' open' : ''} id="ad-box"><summary><b>Provas ampliadas e adaptadas</b> <span class="muted small">(baixa visão e inclusão)</span></summary>
+    <p class="muted small"><b>Ampliada</b> (baixa visão): a mesma prova, com letra maior. <b>Adaptada</b> (inclusão): uma questão por página, mais espaço, menos alternativas (a correta sempre fica) e o <i>enunciado adaptado</i>, quando a questão tiver um — com a letra normal. <b>Adaptada + ampliada</b>: as duas coisas. A correção pela foto continua automática; a versão adaptada aparece com A (ex.: 5A).</p>
+    <div class="form-grid two-c">
+      <label>Letra da prova ampliada<select id="ad-fonte">${[14, 16, 18, 20, 24].map(n => `<option value="${n}"${+ad.fonte === n ? ' selected' : ''}>${n} pt${n === 16 ? ' (recomendado)' : ''}</option>`).join('')}</select></label>
+      <label>Alternativas na adaptada<select id="ad-nalt">${[2, 3, 4].map(n => `<option value="${n}"${+ad.nAlt === n ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
+    </div>
+    ${co.modo === 'alunos' ? `<p class="small">${nAmp || nAdp || nAA ? `Nesta turma: <b>${nAmp}</b> com prova ampliada, <b>${nAdp}</b> com adaptada e <b>${nAA}</b> com adaptada + ampliada.` : 'Nenhum aluno marcado nesta turma.'} <span class="muted">Marque quem recebe cada tipo na página da turma${a.turmaId ? ` (<a href="#turma-${esc(a.turmaId)}">abrir turma</a>)` : ''}.</span></p>` :
+      `<div class="form-grid three"><label>Cópias ampliadas<input type="number" min="0" max="200" id="cad-amp" value="${co.amp || 0}"></label><label>Cópias adaptadas<input type="number" min="0" max="200" id="cad-adp" value="${co.adp || 0}"></label><label>Adaptadas + ampliadas<input type="number" min="0" max="200" id="cad-adpamp" value="${co.adpAmp || 0}"></label></div>`}
+    <p class="muted small">Esses cadernos saem num PDF separado, cada um com a sua folha de respostas. Não mude o nº de alternativas depois de imprimir as adaptadas.</p>
+  </details>`;
+}
 function tabFolhas(a, t) {
   const o = S.sheetOpts;
   const al = alunosDe(a);
@@ -2945,6 +3100,7 @@ function tabFolhas(a, t) {
         <label>Cópias de cada versão<input type="number" min="1" max="200" id="cad-copias" value="${co.copias || 1}"></label></div>
         <p class="muted small" style="margin-top:-6px">Ex.: 30 versões × 1 cópia = cada aluno recebe uma prova diferente. Os códigos vão de ${esc(a.codigo || '…')}.1 até ${esc(a.codigo || '…')}.${co.nv || a.ultimasVersoes || 1}.</p>` : ''}
       ${folhaNoCabecalho(a) ? '<p class="muted small">A folha de respostas está no cabeçalho da 1ª página de cada caderno, com a versão já marcada. Para corrigir, fotografe a 1ª página.</p>' : ''}
+      ${caixaAdaptadas(a, co, al)}
       <label class="inl small"><input type="checkbox" id="cad-duplex"${co.duplex ? ' checked' : ''}> Vou imprimir frente e verso</label>
       <p class="muted small" style="margin:2px 0 0 22px">Assim cada caderno e cada folha de respostas começam numa folha de papel nova.</p>
       <div class="row"><button class="btn primary big" data-act="caderno">Baixar caderno (PDF)</button><button class="btn" data-act="gab-prof">Gabarito do professor (PDF)</button></div>
@@ -3067,14 +3223,14 @@ function assuntoDe(a, ii) {
 }
 function porAssunto(a, valorDe) { // valorDe(ii) -> {v (0..1), peso} ou null
   const m = new Map();
-  a.questoes.forEach((_, ii) => {
+  (isBanco(a) ? a.itens : a.questoes).forEach((_, ii) => {
     const as = assuntoDe(a, ii), x = valorDe(ii); if (!as || !x) return;
     const o = m.get(as) || { s: 0, p: 0, n: 0 }; o.s += x.v * x.peso; o.p += x.peso; o.n++; m.set(as, o);
   });
   return [...m.entries()].map(([nome, o]) => ({ nome, pct: o.p ? o.s / o.p : 0, n: o.n }));
 }
 function cartaoAssuntos(a, porQ) {
-  const temAssunto = a.questoes.some((_, ii) => assuntoDe(a, ii));
+  const temAssunto = (isBanco(a) ? a.itens : a.questoes).some((_, ii) => assuntoDe(a, ii));
   if (!temAssunto) return `<div class="card"><h3>Acerto por assunto</h3><p class="muted small">Indique o assunto de cada questão ${isBanco(a) ? 'no banco de questões' : 'em <b>Editar gabarito</b>'} para ver aqui quais conteúdos a turma domina e quais precisam ser retomados.</p></div>`;
   const xs = porAssunto(a, ii => porQ[ii] && !porQ[ii].anulada ? { v: porQ[ii].pct, peso: itemInfo(a, ii).peso || 1 } : null).sort((x, y) => x.pct - y.pct);
   if (!xs.length) return '';
@@ -3165,7 +3321,7 @@ function tabResultados(a, res) {
   const media = notas.length ? notas.reduce((s, v) => s + v, 0) / notas.length : 0;
   const acimaMedia = notas.filter(v => v >= tot * 0.6).length;
   // por questão
-  const porQ = a.questoes.map((_, ii) => {
+  const porQ = (isBanco(a) ? a.itens : a.questoes).map((_, ii) => {
     if (!feitos.length) return null;
     const s0 = itemInfo(a, ii);
     const ds = feitos.map(x => x.g.det.find(d => d.item === ii)).filter(Boolean);
@@ -3230,7 +3386,7 @@ function editorRespostas(a, rec, titulo, onSave, img, opts) {
       <div>
       <div class="row">
         <label class="inl">Aluno <select id="ed-n"><option value="">—</option>${al.length ? al.map(x => `<option value="${x.n}"${x.n === rec.numero ? ' selected' : ''}>${String(x.n).padStart(2, '0')} · ${esc(x.nome)}</option>`).join('') : Array.from({ length: 99 }, (_, i) => `<option value="${i + 1}"${i + 1 === rec.numero ? ' selected' : ''}>Nº ${i + 1}</option>`).join('')}</select></label>
-        ${isBanco(a) ? `<label class="inl">Versão <input id="ed-v" type="number" min="1"${nVersoesValidas(a) ? ` max="${nVersoesValidas(a)}"` : ''} style="width:84px" value="${rec.versao == null ? '' : rec.versao + 1}" placeholder="?"></label>` : a.versoes > 1 ? `<label class="inl">Versão <select id="ed-v"><option value="">?</option>${VLETRAS.slice(0, a.versoes).map((L, i) => `<option value="${i}"${rec.versao === i ? ' selected' : ''}>${L}</option>`).join('')}</select></label>` : ''}
+        ${isBanco(a) ? `<label class="inl">Versão <input id="ed-v" inputmode="text" autocomplete="off" style="width:84px" value="${rec.versao == null ? '' : vlabel(a, rec.versao)}" placeholder="?" title="Número da versão; nas provas adaptadas, com A (ex.: 5A)"></label>` : a.versoes > 1 ? `<label class="inl">Versão <select id="ed-v"><option value="">?</option>${VLETRAS.slice(0, a.versoes).map((L, i) => `<option value="${i}"${rec.versao === i ? ' selected' : ''}>${L}</option>`).join('')}</select></label>` : ''}
         <div class="nota"><b>${fmt(g.pts)}</b><small>/ ${fmt2(totalPts(a))}</small></div>
       </div>
       ${opts.codigo ? `<p class="small"><b>Código ${esc(opts.codigo)}</b>${rec.versao != null && multiVersao(a) ? ' — versão ' + vlabel(a, rec.versao) : ''}. Marque as alternativas que o aluno assinalou na folha.</p>` : ''}
@@ -3269,8 +3425,8 @@ function editorRespostas(a, rec, titulo, onSave, img, opts) {
   box.addEventListener('change', e => {
     if (e.target.id === 'ed-n') rec.numero = e.target.value ? +e.target.value : null;
     if (e.target.id === 'ed-v') {
-      const v = e.target.value === '' ? null : (isBanco(a) ? +e.target.value - 1 : +e.target.value); // sem arredondar: 1,5 não é versão
-      if (v != null && !versaoValida(a, v)) { toast(`Versão inexistente: esta prova tem as versões 1 a ${nVersoesValidas(a)}.`, true); e.target.value = rec.versao == null ? '' : rec.versao + 1; return; }
+      const v = e.target.value === '' ? null : (isBanco(a) ? lerVersao(a, e.target.value) : +e.target.value); // sem arredondar: 1,5 não é versão
+      if (v != null && !versaoValida(a, v)) { toast(`Versão inexistente: esta prova tem as versões 1 a ${nVersoesValidas(a)}${isBanco(a) ? ' (nas adaptadas, com A: ex. 5A)' : ''}.`, true); e.target.value = rec.versao == null ? '' : isBanco(a) ? vlabel(a, rec.versao) : rec.versao + 1; return; }
       rec.versao = v; box.innerHTML = draw();
     }
   });
@@ -3529,6 +3685,8 @@ function bindView() {
         const so = $('#soma'); if (so) { const t = totalPts(a); so.textContent = fmt2(t); so.className = Math.abs(t - a.valor) > 0.001 ? 'warn' : ''; }
       }
       if (el.dataset.gnum != null) { const q = a.questoes[+el.closest('tr').dataset.q]; const k = numKey(parseNum(el.value), formaDe(q)); q.gab[+el.dataset.gnum] = k || ''; el.classList.toggle('bad', !!el.value.trim() && !k); S.dirty = true; }
+      if (el.dataset.sn != null && a.sorteio) { a.sorteio.n[el.dataset.sn] = Math.max(0, Math.round(+el.value) || 0); S.dirty = true; }
+      if (el.dataset.sp != null && a.sorteio) { a.sorteio.peso[el.dataset.sp] = Math.max(0, +el.value || 0); a.pesoAuto = false; S.dirty = true; const cb = $('[data-a="pesoAuto"]'); if (cb) cb.checked = false; }
       if (el.dataset.f === 'assunto') { S.dirty = true; a.questoes[+el.closest('tr').dataset.q].assunto = el.value; }
       if (el.dataset.f === 'peso') { S.dirty = true; a.questoes[+el.closest('tr').dataset.q].peso = +el.value; const so = $('#soma'); if (so) { const t = totalPts(a); so.textContent = fmt2(t); so.className = Math.abs(t - a.valor) > 0.001 ? 'warn' : ''; } }
     }
@@ -3549,6 +3707,17 @@ function bindView() {
       if (['embQ', 'embA', 'embTodas', 'mostrarPeso', 'pesoAuto'].includes(el.dataset.a)) { a[el.dataset.a] = el.checked; if (el.dataset.a === 'pesoAuto' && el.checked) distribuirPesos(a); S.dirty = true; render(); }
       if (el.dataset.a === 'valor' && isBanco(a) && a.pesoAuto) { distribuirPesos(a); render(); }
       if (el.dataset.ianul != null) { a.itens[+el.dataset.ianul].anulada = el.checked; S.dirty = true; render(); }
+      if (el.dataset.s === 'ativo') {
+        if (el.checked) {
+          const { por } = poolSorteio(a);
+          a.sorteio = Object.assign({ n: { 1: 0, 2: 0, 3: 0 }, peso: { 1: 1, 2: 1, 3: 1 } }, a.sorteio || {}, { ativo: true });
+          if (!a.sorteio.ini) { [1, 2, 3].forEach(n => a.sorteio.n[n] = Math.ceil(por[n].length * 0.6)); a.sorteio.ini = true; a.pesoAuto = true; }
+        } else if (a.sorteio) a.sorteio.ativo = false;
+        if (a.pesoAuto) distribuirPesos(a);
+        S.dirty = true; render();
+      }
+      if (el.dataset.sn != null) { if (a.pesoAuto) distribuirPesos(a); render(); }
+      if (el.dataset.sp != null) render();
       if (el.dataset.f === 'tipo') { setTipoGab(a.questoes[+el.closest('tr').dataset.q], el.value, a.versoes); S.dirty = true; render(); }
       if (el.dataset.f === 'k') { const q = a.questoes[+el.closest('tr').dataset.q]; q.k = Math.max(1, Math.min(MAX_VF, Math.round(+el.value) || 1)); q.gab = q.gab.map(g => g ? g.padEnd(q.k, '.').slice(0, q.k) : ''); S.dirty = true; render(); }
       if (el.dataset.f === 'dig' || el.dataset.f === 'dec') {
@@ -3562,11 +3731,21 @@ function bindView() {
     }
     if (el.name === 'modo') { S.sheetOpts.modo = el.value; render(); }
     if (el.id === 'bf-disc') { S.bancoFiltro.disc = el.value; render(); }
+    if (el.id === 'bf-dif') { S.bancoFiltro.dif = el.value; render(); }
     if (el.id === 'ef-disc') { S.escFiltro.disc = el.value; render(); }
     if (el.id === 'ef-autor') { S.escFiltro.autor = el.value; render(); }
     if (el.id === 'cad-v') S.cadOpts.v = el.value;
     if (el.name === 'cadmodo') { S.cadOpts.modo = el.value; render(); }
     if (el.id === 'cad-duplex') S.cadOpts.duplex = el.checked;
+    if (el.id === 'cad-amp') S.cadOpts.amp = Math.max(0, Math.min(200, Math.round(+el.value) || 0));
+    if (el.id === 'cad-adp') S.cadOpts.adp = Math.max(0, Math.min(200, Math.round(+el.value) || 0));
+    if (el.id === 'cad-adpamp') S.cadOpts.adpAmp = Math.max(0, Math.min(200, Math.round(+el.value) || 0));
+    if (['cad-amp', 'cad-adp', 'cad-adpamp', 'ad-fonte', 'ad-nalt'].includes(el.id)) S.cadOpts.adOpen = true;
+    if (el.id === 'ad-fonte' || el.id === 'ad-nalt') {
+      const d = S.route.startsWith('aval-') && Store.get(S.route.slice(5));
+      if (d) { d.adapt = Object.assign({ fonte: 16, nAlt: 3 }, d.adapt, { [el.id === 'ad-fonte' ? 'fonte' : 'nAlt']: +el.value }); Store.put(d.id, d); }
+    }
+    if (el.dataset.adapt != null && S.draft && S.draft.kind === 'turma') { S.draft.adaptMap = S.draft.adaptMap || {}; S.draft.adaptMap[el.dataset.adapt] = el.value; S.dirty = true; }
     if (el.id === 'cad-copias') S.cadOpts.copias = Math.max(1, Math.min(200, +el.value || 1));
     if (el.id === 'cad-nv') { S.cadOpts.nv = Math.max(1, Math.min(4000, Math.round(+el.value) || 1)); render(); }
     if (el.dataset.a === 'folha' && S.draft) { S.draft.folha = el.value; S.dirty = true; }
@@ -3671,6 +3850,8 @@ async function act(name, b, e) {
       const ns = t.alunos.map(x => x.n);
       if (new Set(ns).size !== ns.length) { toast('Há números de chamada repetidos.', true); return; }
       if (ns.some(n => n < 1 || n > 99)) { toast('Use números de chamada de 1 a 99.', true); return; }
+      const mapa = t.adaptMap || {};
+      t.alunos = t.alunos.map(x => { const y = Object.assign({}, x), pv = mapa[normNome(x.nome)]; if (PERFIS[pv]) y.adapt = pv; else delete y.adapt; return y; });
       const d = { kind: 'turma', id: t.id, nome: t.nome.trim(), alunos: t.alunos };
       Store.put(t.id, d); S.dirty = false; S.draft = null; toast('Turma salva.'); go('turmas'); break;
     }
@@ -3703,7 +3884,15 @@ async function act(name, b, e) {
       const out = JSON.parse(JSON.stringify(d)); delete out.novo;
       if (isBanco(out)) {
         if (!out.itens.length) { toast('Adicione ao menos uma questão.', true); return; }
-        if (out.itens.length > SHEET.maxQ) { toast('Máximo de ' + SHEET.maxQ + ' questões.', true); return; }
+        if (out.itens.length > maxItens(out)) { toast('Máximo de ' + maxItens(out) + ' questões' + (temSorteio(out) ? ' na lista do sorteio.' : '. Para usar mais, ligue o sorteio de questões.'), true); return; }
+        if (temSorteio(out)) {
+          const { por, fixos } = poolSorteio(out), n = out.sorteio.n || {};
+          const falta = [1, 2, 3].filter(k => (+n[k] || 0) > por[k].length);
+          const tot = [1, 2, 3].reduce((x, k) => x + (+n[k] || 0), 0);
+          if (falta.length) { toast('Sorteio: não há objetivas suficientes no nível ' + falta.map(k => NIVEIS[k].toLowerCase()).join(' e ') + '.', true); return; }
+          if (!tot) { toast('Sorteio: escolha quantas questões sortear de cada nível.', true); return; }
+          if (tot + fixos.length > SHEET.maxQ) { toast('Cada versão pode ter no máximo ' + SHEET.maxQ + ' questões.', true); return; }
+        }
         out.itens.forEach(it => it.peso = +it.peso || 0);
         gerarVersoes(out);
       } else out.questoes.forEach(q => { q.gab = q.gab.slice(0, out.versoes); q.peso = +q.peso || 0; const f = formaDe(q); if (f.tipo === 'vf') q.k = f.k; if (f.tipo === 'num') { q.dig = f.dig; q.dec = f.dec; } });
@@ -3825,11 +4014,11 @@ async function act(name, b, e) {
     case 'it-nova': case 'it-banco': {
       const d = S.draft;
       const addIds = ids => {
-        ids.forEach(qid => { if (d.itens.length < SHEET.maxQ) d.itens.push({ qid, peso: 1, anulada: false }); });
+        ids.forEach(qid => { if (d.itens.length < maxItens(d)) d.itens.push({ qid, peso: 1, anulada: false }); });
         if (d.pesoAuto) distribuirPesos(d);
         S.dirty = true; render();
       };
-      if (d.itens.length >= SHEET.maxQ) { toast('Máximo de ' + SHEET.maxQ + ' questões.', true); return; }
+      if (d.itens.length >= maxItens(d)) { toast('Máximo de ' + maxItens(d) + ' questões' + (temSorteio(d) ? ' na lista do sorteio.' : '. Para usar mais, ligue o sorteio de questões.'), true); return; }
       if (name === 'it-nova') { if (d.disciplina) S.ultDisc = d.disciplina; editarQuestao(null, q => addIds([q.id])); }
       else escolherDoBanco(new Set(d.itens.map(it => it.qid)), d.disciplina, addIds);
       break;
@@ -3983,16 +4172,17 @@ function garantirCodigo(a) {
   if (d && !d.codigo) Store.put(a.id, Object.assign({}, d, { codigo: c }));
   return c;
 }
-const codigoCopia = (a, v, j) => v == null ? a.codigo : isBanco(a) ? a.codigo + '.' + (v + 1) : a.codigo + '.' + (v + (a.versoes || 1) * j);
+const codigoCopia = (a, v, j) => v == null ? a.codigo : isBanco(a) ? a.codigo + '.' + (vBase(v) + 1) + (ehAdapt(v) ? 'A' : '') : a.codigo + '.' + (v + (a.versoes || 1) * j);
 function decodificar(str) {
-  const m = String(str || '').trim().match(/^(\d{4,8})(?:[.,-](\d{1,4}))?$/);
+  const m = String(str || '').trim().match(/^(\d{4,8})(?:[.,-](\d{1,4})\s*([aA])?)?$/);
   if (!m) return null;
   const a = avals().find(x => x.codigo === m[1]);
   if (!a) return { erro: 'Nenhuma avaliação com o código ' + m[1] + '.' };
   const s = m[2] == null ? null : +m[2];
-  const versao = isBanco(a) ? (s == null || s === 0 ? null : s - 1) : (s == null ? (a.versoes > 1 ? null : 0) : s % (a.versoes || 1));
+  if (m[3] && !isBanco(a)) return { erro: 'Esta avaliação não tem versões adaptadas.' };
+  const versao = isBanco(a) ? (s == null || s === 0 ? null : s - 1 + (m[3] ? ADAPT : 0)) : (s == null ? (a.versoes > 1 ? null : 0) : s % (a.versoes || 1));
   if (isBanco(a) && versao != null && !versaoValida(a, versao)) return { erro: `O código ${m[1]}.${s} não existe: esta prova só tem as versões ${m[1]}.1 a ${m[1]}.${nVersoesValidas(a)}. Confira o código impresso no caderno.` };
-  return { a, versao, codigo: m[1] + (s == null ? '' : '.' + s) };
+  return { a, versao, codigo: m[1] + (s == null ? '' : '.' + s + (m[3] ? 'A' : '')) };
 }
 function abrirGrade(a, versao, codigo) {
   const rec = { answers: linhasDe(a).rows.map(() => []), versao: versao == null ? (multiVersao(a) ? null : 0) : versao, numero: null, src: 'grade' };
@@ -4005,6 +4195,10 @@ function abrirGrade(a, versao, codigo) {
     setTimeout(() => { const i = $('#cod-in'); if (i) { i.value = ''; i.focus(); } }, 50);
   }, null, { codigo });
 }
+const PERFIS = { ampliada: 'Ampliada', adaptada: 'Adaptada', 'adaptada-ampliada': 'Adaptada + ampliada' };
+const perfilAluno = x => x && PERFIS[x.adapt] ? x.adapt : null;
+const perfilAdapt = pf => pf === 'adaptada' || pf === 'adaptada-ampliada';   // conteúdo adaptado (versão "A")
+const perfilAmpl = pf => pf === 'ampliada' || pf === 'adaptada-ampliada';    // letra ampliada
 async function gerarCaderno(a) {
   if (!window.jspdf) { toast('O gerador de PDF ainda está carregando. Tente de novo em alguns segundos.', true); return; }
   { const lim = limiteLinhas(a); if (lim) { toast(lim, true); return; } }
@@ -4013,35 +4207,52 @@ async function gerarCaderno(a) {
   let copias;
   const cab = folhaNoCabecalho(a);
   garantirCodigo(a);
-  let nVers;
-  if (co.modo === 'alunos') { copias = alunosDe(a).map((x, i) => ({ v: i, nome: x.nome, numero: x.n, folha: !cab, codigo: codigoCopia(a, i, i) })); nVers = copias.length; }
-  else {
-    nVers = Math.max(1, co.nv || a.ultimasVersoes || 1);
+  if (co.modo === 'alunos') {
+    copias = alunosDe(a).map((x, i) => {
+      const pf = perfilAluno(x), v = perfilAdapt(pf) ? ADAPT + i : i;
+      return { v, nome: x.nome, numero: x.n, folha: !cab || !!pf, codigo: codigoCopia(a, v, i), perfil: pf };
+    });
+  } else {
+    const nv = Math.max(1, co.nv || a.ultimasVersoes || 1);
     const nc = Math.max(1, Math.min(200, co.copias || 1));
+    const nAmp = Math.max(0, Math.min(200, co.amp || 0)), nAdp = Math.max(0, Math.min(200, co.adp || 0)), nAA = Math.max(0, Math.min(200, co.adpAmp || 0));
     copias = [];
-    for (let v = 0; v < nVers; v++) for (let k = 0; k < nc; k++) copias.push({ v, codigo: codigoCopia(a, v, k) });
+    for (let v = 0; v < nv; v++) for (let k = 0; k < nc; k++) copias.push({ v, codigo: codigoCopia(a, v, k) });
+    // cópias especiais usam versões próprias, depois das normais (não repetem a prova de um colega)
+    for (let k = 0; k < nAmp; k++) { const v = nv + k; copias.push({ v, codigo: codigoCopia(a, v, 0), perfil: 'ampliada', folha: true }); }
+    for (let k = 0; k < nAdp + nAA; k++) { const v = ADAPT + nv + nAmp + k; copias.push({ v, codigo: codigoCopia(a, v, 0), perfil: k < nAdp ? 'adaptada' : 'adaptada-ampliada', folha: true }); }
   }
   if (copias.length > 2000) { toast('São muitas páginas de uma vez. Gere no máximo 2000 cadernos por arquivo.', true); return; }
-  if ((a.ultimasVersoes || 0) < nVers) { a.ultimasVersoes = nVers; const d = Store.get(a.id); if (d) Store.put(a.id, Object.assign({}, d, { ultimasVersoes: nVers, codigo: a.codigo })); }
+  const nVers = Math.max(...copias.map(c => vBase(c.v) + 1));
+  const adaptadas = [...new Set([...(a.adaptadas || []), ...copias.filter(c => ehAdapt(c.v)).map(c => c.v)])].sort((x, y) => x - y).slice(-500);
+  const mudou = (a.ultimasVersoes || 0) < nVers || adaptadas.length !== (a.adaptadas || []).length;
+  if (mudou) {
+    a.ultimasVersoes = Math.max(a.ultimasVersoes || 0, nVers); a.adaptadas = adaptadas;
+    const d = Store.get(a.id); if (d) Store.put(a.id, Object.assign({}, d, { ultimasVersoes: a.ultimasVersoes, adaptadas, codigo: a.codigo }));
+  }
   const msg = $('#cad-msg'); if (msg) msg.textContent = 'Gerando…';
   const qmap = await questoesComImagens(a);
   await new Promise(r => setTimeout(r, 20));
-  let doc;
+  const normais = copias.filter(c => !c.perfil), especiais = copias.filter(c => c.perfil);
+  const base = { cfg, turmaNome: t ? t.nome : '', duplex: co.duplex, getQ: id => qmap[id] || Store.get(id), dataFmt: a.data ? fmtData(a.data) : '',
+    folhaOpts: cp => ({ titulo: a.titulo, info, nome: cp.nome, numero: cp.numero, versao: cp.v, turmaNome: t ? t.nome : '', codigo: cp.codigo }) };
+  let doc, docEsp;
   try {
-    doc = (cab ? buildCadernoCab : buildCaderno)(window.jspdf.jsPDF, a, {
-      cfg, turmaNome: t ? t.nome : '', copias, duplex: co.duplex, getQ: id => qmap[id] || Store.get(id), dataFmt: a.data ? fmtData(a.data) : '',
-      folhaOpts: cp => ({ titulo: a.titulo, info, nome: cp.nome, numero: cp.numero, versao: cp.v, turmaNome: t ? t.nome : '', codigo: cp.codigo })
-    });
+    if (normais.length) doc = (cab ? buildCadernoCab : buildCaderno)(window.jspdf.jsPDF, a, Object.assign({}, base, { copias: normais }));
+    if (especiais.length) docEsp = buildCaderno(window.jspdf.jsPDF, a, Object.assign({}, base, { copias: especiais }));
   } catch (e) { console.error(e); toast('Erro ao gerar o caderno.', true); if (msg) msg.textContent = ''; return; }
-  const nome = 'caderno-' + slug(a.titulo || 'prova') + (co.modo === 'alunos' ? '-por-aluno' : '-' + nVers + '-versoes') + '.pdf';
-  const ok = await baixar(nome, doc.output('arraybuffer'));
-  if (msg) msg.textContent = ok ? doc.getNumberOfPages() + ' página(s) gerada(s).' : '';
+  const nome = 'caderno-' + slug(a.titulo || 'prova') + (co.modo === 'alunos' ? '-por-aluno' : '-' + Math.max(1, co.nv || 1) + '-versoes');
+  let ok = true, pags = 0;
+  if (doc) { ok = await baixar(nome + '.pdf', doc.output('arraybuffer')); pags += doc.getNumberOfPages(); }
+  if (docEsp && ok) { if (doc) await new Promise(r => setTimeout(r, 600)); ok = await baixar(nome + '-ampliadas-adaptadas.pdf', docEsp.output('arraybuffer')); pags += docEsp.getNumberOfPages(); }
+  if (msg) msg.textContent = ok ? pags + ' página(s) gerada(s)' + (docEsp ? ` — as ${especiais.length} prova(s) ampliada(s)/adaptada(s) estão num PDF separado, cada uma com a sua folha de respostas.` : '.') : '';
 }
 async function gerarGabProf(a) {
   if (!window.jspdf) { toast('O gerador de PDF ainda está carregando.', true); return; }
   garantirCodigo(a);
   const nv = isBanco(a) ? Math.max(1, (S.cadOpts && S.cadOpts.nv) || a.ultimasVersoes || 1) : (a.versoes || 1);
-  const doc = buildGabaritoProf(window.jspdf.jsPDF, a, { dataFmt: a.data ? fmtData(a.data) : '', nv });
+  const vers = isBanco(a) ? [...Array.from({ length: nv }, (_, i) => i), ...(a.adaptadas || [])] : null;
+  const doc = buildGabaritoProf(window.jspdf.jsPDF, a, { dataFmt: a.data ? fmtData(a.data) : '', nv, vers });
   await baixar('gabarito-' + slug(a.titulo || 'prova') + '.pdf', doc.output('arraybuffer'));
 }
 async function gerarPdf(a) {
@@ -4054,7 +4265,7 @@ async function gerarPdf(a) {
   if (o.modo === 'alunos') {
     const al = alunosDe(a);
     sheets = al.map((x, i) => {
-      const versao = isBanco(a) ? i : a.versoes > 1 ? (o.versoes === 'alternar' ? i % a.versoes : o.versoes === 'sorteio' ? Math.floor(Math.random() * a.versoes) : null) : null;
+      const versao = isBanco(a) ? (perfilAdapt(perfilAluno(x)) ? ADAPT + i : i) : a.versoes > 1 ? (o.versoes === 'alternar' ? i % a.versoes : o.versoes === 'sorteio' ? Math.floor(Math.random() * a.versoes) : null) : null;
       return { titulo: a.titulo, info, nome: x.nome, numero: x.n, turmaNome: t ? t.nome : '', versao, codigo: codigoCopia(a, isBanco(a) || a.versoes > 1 ? versao : 0, i) };
     });
     // as folhas por aluno também criam versões (uma por aluno): registra para a correção aceitá-las
