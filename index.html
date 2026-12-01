@@ -1199,7 +1199,7 @@ function buildCaderno(jsPDF, a, ctx) {
 
   ctx.copias.forEach((cp, vi) => {
     const v = cp.v;
-    // perfil da cópia: null (normal), 'ampliada' (letra maior), 'adaptada' (1 questão por página, mais espaço, menos alternativas) ou 'adaptada-ampliada' (as duas)
+    // perfil da cópia: null (normal), 'ampliada' (letra maior), 'adaptada' (um pouco mais de espaço, menos alternativas) ou 'adaptada-ampliada' (as duas)
     const pf = cp.perfil, E = perfilAmpl(pf) ? fonteAdapt(a) / 11 : 1, adp = perfilAdapt(pf), EI = Math.min(E, 1.6);
     const S11 = 11 * E, S105 = 10.5 * E, S95 = 9.5 * E;
     if (vi) { newPage(); if (ctx.duplex && doc.getNumberOfPages() % 2 === 0) newPage(); }
@@ -1249,11 +1249,10 @@ function buildCaderno(jsPDF, a, ctx) {
       const notaLines = fq.tipo === 'num' ? richLayout(doc, '*' + instrNum(fq) + '*', W - IND, S95) : isVF ? richLayout(doc, '*' + INSTR_VF + '*', W - IND, S95) : [];
       let imgH = 0, imgW = 0;
       if (q.img) { const maxH = perfilAmpl(pf) ? 170 : 150; imgW = Math.min(W - IND, W * (q.imgLarg || 60) / 100 * E); imgH = imgW * (q.imgH || 1) / (q.imgW || 1); if (imgH > maxH) { imgW *= maxH / imgH; imgH = maxH; } }
-      const gapAlt = adp ? 4.5 : 1.2 * E, passoD = adp ? 11 : 7.5 * EI;
+      const gapAlt = adp ? 2.2 * E : 1.2 * E, passoD = adp ? 9 : 7.5 * EI;
       const linhas = q.tipo === 'dis' ? (q.linhas == null ? 6 : q.linhas) : 0;
       const hTot = somaLH(enLines, lineH(S11)) + (imgH ? imgH + 4 : 0) + notaLines.length * lineH(S95) + altLines.reduce((s, l) => s + somaLH(l, lineH(S105)) + gapAlt, 0) + linhas * passoD + 6;
-      if (adp && i > 0) newPage();
-      else if (y + Math.min(hTot, BOT - TOP) > BOT) newPage();
+      if (y + Math.min(hTot, BOT - TOP) > BOT) newPage();
       need(lineH(S11) + extraH(enLines[0]));
       txt(pre, X0, y + ((enLines[0] && enLines[0].up) || 0), S11, 'bold');
       enLines.forEach((l, k) => { if (k) need(lineH(S11) + extraH(l)); drawRichLine(doc, l, X0 + IND, y, S11); y += lineH(S11) + extraH(l); });
@@ -1262,7 +1261,7 @@ function buildCaderno(jsPDF, a, ctx) {
         try { doc.addImage(q.img, q.img.startsWith('data:image/png') ? 'PNG' : 'JPEG', X0 + IND + (W - IND - imgW) / 2, y, imgW, imgH); } catch (e) { }
         y += imgH + 3 + Math.max(0, (S105 - 10.5) * PT * 0.75);   // letra maior sobe mais acima da linha de base
       }
-      y += adp ? 3 : 1;
+      y += adp ? 2 : 1;
       if (notaLines.length) { doc.setTextColor(70); notaLines.forEach(l => { need(lineH(S95)); drawRichLine(doc, l, X0 + IND, y, S95); y += lineH(S95); }); doc.setTextColor(0); y += 1; }
       altLines.forEach((ls, j) => {
         need(lineH(S105) + extraH(ls[0]));
@@ -3073,14 +3072,14 @@ function caixaAdaptadas(a, co, al) {
   const nAmp = conta('ampliada'), nAdp = conta('adaptada'), nAA = conta('adaptada-ampliada');
   const aberto = co.adOpen || nAmp || nAdp || nAA || co.amp || co.adp || co.adpAmp;
   return `<details class="adapt-box"${aberto ? ' open' : ''} id="ad-box"><summary><b>Provas ampliadas e adaptadas</b> <span class="muted small">(baixa visão e inclusão)</span></summary>
-    <p class="muted small"><b>Ampliada</b> (baixa visão): a mesma prova, com letra maior. <b>Adaptada</b> (inclusão): uma questão por página, mais espaço, menos alternativas (a correta sempre fica) e o <i>enunciado adaptado</i>, quando a questão tiver um — com a letra normal. <b>Adaptada + ampliada</b>: as duas coisas. A correção pela foto continua automática; a versão adaptada aparece com A (ex.: 5A).</p>
+    <p class="muted small"><b>Ampliada</b> (baixa visão): a mesma prova, com letra maior. <b>Adaptada</b> (inclusão): um pouco mais de espaço entre as alternativas, menos alternativas (a correta sempre fica) e o <i>enunciado adaptado</i>, quando a questão tiver um — com a letra normal. <b>Adaptada + ampliada</b>: as duas coisas. A correção pela foto continua automática; a versão adaptada aparece com A (ex.: 5A).</p>
     <div class="form-grid two-c">
       <label>Letra da prova ampliada<select id="ad-fonte">${[14, 16, 18, 20, 24].map(n => `<option value="${n}"${+ad.fonte === n ? ' selected' : ''}>${n} pt${n === 16 ? ' (recomendado)' : ''}</option>`).join('')}</select></label>
       <label>Alternativas na adaptada<select id="ad-nalt">${[2, 3, 4].map(n => `<option value="${n}"${+ad.nAlt === n ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
     </div>
     ${co.modo === 'alunos' ? `<p class="small">${nAmp || nAdp || nAA ? `Nesta turma: <b>${nAmp}</b> com prova ampliada, <b>${nAdp}</b> com adaptada e <b>${nAA}</b> com adaptada + ampliada.` : 'Nenhum aluno marcado nesta turma.'} <span class="muted">Marque quem recebe cada tipo na página da turma${a.turmaId ? ` (<a href="#turma-${esc(a.turmaId)}">abrir turma</a>)` : ''}.</span></p>` :
       `<div class="form-grid three"><label>Cópias ampliadas<input type="number" min="0" max="200" id="cad-amp" value="${co.amp || 0}"></label><label>Cópias adaptadas<input type="number" min="0" max="200" id="cad-adp" value="${co.adp || 0}"></label><label>Adaptadas + ampliadas<input type="number" min="0" max="200" id="cad-adpamp" value="${co.adpAmp || 0}"></label></div>`}
-    <p class="muted small">Esses cadernos saem num PDF separado, cada um com a sua folha de respostas. Não mude o nº de alternativas depois de imprimir as adaptadas.</p>
+    <p class="muted small">As ampliadas e as adaptadas saem em PDFs separados (um para cada tipo), cada prova com a sua folha de respostas. Não mude o nº de alternativas depois de imprimir as adaptadas.</p>
   </details>`;
 }
 function tabFolhas(a, t) {
@@ -4239,19 +4238,26 @@ async function gerarCaderno(a) {
   const msg = $('#cad-msg'); if (msg) msg.textContent = 'Gerando…';
   const qmap = await questoesComImagens(a);
   await new Promise(r => setTimeout(r, 20));
-  const normais = copias.filter(c => !c.perfil), especiais = copias.filter(c => c.perfil);
+  const normais = copias.filter(c => !c.perfil), ampliadas = copias.filter(c => c.perfil === 'ampliada'), adaptadasC = copias.filter(c => perfilAdapt(c.perfil));
   const base = { cfg, turmaNome: t ? t.nome : '', duplex: co.duplex, getQ: id => qmap[id] || Store.get(id), dataFmt: a.data ? fmtData(a.data) : '',
     folhaOpts: cp => ({ titulo: a.titulo, info, nome: cp.nome, numero: cp.numero, versao: cp.v, turmaNome: t ? t.nome : '', codigo: cp.codigo }) };
-  let doc, docEsp;
+  let doc, docAmp, docAdp;
   try {
     if (normais.length) doc = (cab ? buildCadernoCab : buildCaderno)(window.jspdf.jsPDF, a, Object.assign({}, base, { copias: normais }));
-    if (especiais.length) docEsp = buildCaderno(window.jspdf.jsPDF, a, Object.assign({}, base, { copias: especiais }));
+    if (ampliadas.length) docAmp = buildCaderno(window.jspdf.jsPDF, a, Object.assign({}, base, { copias: ampliadas }));
+    if (adaptadasC.length) docAdp = buildCaderno(window.jspdf.jsPDF, a, Object.assign({}, base, { copias: adaptadasC }));
   } catch (e) { console.error(e); toast('Erro ao gerar o caderno.', true); if (msg) msg.textContent = ''; return; }
   const nome = 'caderno-' + slug(a.titulo || 'prova') + (co.modo === 'alunos' ? '-por-aluno' : '-' + Math.max(1, co.nv || 1) + '-versoes');
   let ok = true, pags = 0;
   if (doc) { ok = await baixar(nome + '.pdf', doc.output('arraybuffer')); pags += doc.getNumberOfPages(); }
-  if (docEsp && ok) { if (doc) await new Promise(r => setTimeout(r, 600)); ok = await baixar(nome + '-ampliadas-adaptadas.pdf', docEsp.output('arraybuffer')); pags += docEsp.getNumberOfPages(); }
-  if (msg) msg.textContent = ok ? pags + ' página(s) gerada(s)' + (docEsp ? ` — as ${especiais.length} prova(s) ampliada(s)/adaptada(s) estão num PDF separado, cada uma com a sua folha de respostas.` : '.') : '';
+  let antes = !!doc;
+  for (const [d, suf] of [[docAmp, '-ampliadas.pdf'], [docAdp, '-adaptadas.pdf']]) {
+    if (!d || !ok) continue;
+    if (antes) await new Promise(r => setTimeout(r, 600));
+    ok = await baixar(nome + suf, d.output('arraybuffer')); pags += d.getNumberOfPages(); antes = true;
+  }
+  const extras = [ampliadas.length ? `${ampliadas.length} ampliada(s) no PDF "ampliadas"` : '', adaptadasC.length ? `${adaptadasC.length} adaptada(s) no PDF "adaptadas"` : ''].filter(Boolean).join(' e ');
+  if (msg) msg.textContent = ok ? pags + ' página(s) gerada(s)' + (extras ? ` — provas especiais em PDFs separados: ${extras}, cada uma com a sua folha de respostas.` : '.') : '';
 }
 async function gerarGabProf(a) {
   if (!window.jspdf) { toast('O gerador de PDF ainda está carregando.', true); return; }
