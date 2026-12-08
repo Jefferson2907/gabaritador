@@ -449,6 +449,7 @@ function chaveLinha(s, E, r) {
   return [];
 }
 function fmtChave(s) {
+  if (s.vazia) return '— (não usada)';
   if (s.tipo === 'dis') return 'discursiva';
   if (s.anulada) return 'anulada';
   if (s.tipo === 'vf') return s.key ? s.key.split('').map((c, j) => SUBL[j] + c).join(' ') : '—';
@@ -628,10 +629,13 @@ function drawSheet(doc, aval, opts) {
     doc.setTextColor(0);
   }
 
-  // questões
+  // questões (na adaptada com outra composição, o número das linhas sem questão sai em cinza claro)
+  const vz = vaziasDe(aval, opts.versao);
   for (const q of L.questions) {
     doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5);
+    if (vz.has(q.idx)) doc.setTextColor(185);
     doc.text(q.lab, q.labelX, q.y + 1.1, { align: 'right' });
+    doc.setTextColor(0);
     doc.setFont('helvetica', 'normal');
     q.bubbles.forEach(b => bubble(doc, b, false, q.dis));
   }
@@ -1237,12 +1241,21 @@ function buildCaderno(jsPDF, a, ctx) {
     // questões
     const ord = ordemDe(a, v);
     ord.forEach((ii, i) => {
+      if (ii < 0) {
+        // posições sem questão na adaptada com outra composição: avisa uma vez por trecho
+        if (i && ord[i - 1] < 0) return;
+        let j = i; while (j + 1 < ord.length && ord[j + 1] < 0) j++;
+        const aviso = '*' + (i === j ? `A linha ${i + 1} da folha de respostas fica em branco (não há questão ${i + 1} nesta prova).` : `As linhas ${i + 1} a ${j + 1} da folha de respostas ficam em branco (não há questões ${i + 1} a ${j + 1} nesta prova).`) + '*';
+        const ls = richLayout(doc, aviso, W, S95);
+        doc.setTextColor(90); ls.forEach(l => { need(lineH(S95)); drawRichLine(doc, l, X0, y, S95); y += lineH(S95); }); doc.setTextColor(0);
+        y += 4; return;
+      }
       const it = a.itens[ii], q = ctx.getQ(it.qid) || { enunciado: '(questão excluída do banco)', tipo: 'obj', alternativas: [] };
       const perm = permOf(a, v, ii, q);
       const pre = (i + 1) + '.';
-      const pesoTxt = a.mostrarPeso !== false ? ` **(${fmtPts(pesoItem(a, ii))})**` : '';
+      const pesoTxt = a.mostrarPeso !== false ? ` **(${fmtPts(slot(a, v, i).peso)})**` : '';
       const IND = 7 * EI, WL = (formaDe(q).tipo === 'vf' ? 17 : 8) * EI;
-      const enunc = adp && q.enunciadoAdapt && q.enunciadoAdapt.trim() ? q.enunciadoAdapt : (q.enunciado || '');
+      const enunc = enuncCopia(a, q, adp);
       const enLines = richLayout(doc, (pesoTxt ? pesoTxt.trim() + ' ' : '') + enunc, W - IND, S11);
       const fq = formaDe(q), isVF = fq.tipo === 'vf';
       const altLines = fq.tipo === 'dis' || fq.tipo === 'num' ? [] : isVF ? perm.map(o => richLayout(doc, (q.itens[o] || {}).t || '', W - IND - WL, S105)) : perm.map(o => richLayout(doc, (q.alternativas || [])[o] || '', W - IND - WL, S105));
@@ -1324,7 +1337,7 @@ function buildGabaritoProf(jsPDF, a, ctx) {
       for (let c = g0; c < g1; c++) {
         const s = slot(a, lista[c], i);
         const t = fmtChave(s);
-        const orig = isBanco(a) ? '  (q' + (s.item + 1) + ')' : '';
+        const orig = isBanco(a) && s.item >= 0 ? '  (q' + (s.item + 1) + ')' : '';
         doc.text(t + orig, 30 + (c - g0) * colW, y);
       }
       y += 5.6;
@@ -1332,7 +1345,7 @@ function buildGabaritoProf(jsPDF, a, ctx) {
     }
     y += 8;
   }
-  if (isBanco(a) && (a.adaptadas || []).length && ctx.vers) { doc.setFontSize(8); doc.setTextColor(110); doc.text('Versões com A = provas adaptadas (menos alternativas).', 18, Math.min(y + 9, 293)); doc.setTextColor(0); }
+  if (isBanco(a) && (a.adaptadas || []).length && ctx.vers) { doc.setFontSize(8); doc.setTextColor(110); doc.text('Versões com A = provas adaptadas (menos alternativas e, se configurado, outra composição; — = linha sem questão).', 18, Math.min(y + 9, 293)); doc.setTextColor(0); }
   if (isBanco(a) && nv > 1) { doc.setFontSize(8); doc.setTextColor(110); doc.text(a.embTodas ? '(qN) = número da questão na lista original' : '(qN) = número da questão na versão A', 18, Math.min(y + 4, 290)); }
   return doc;
 }
@@ -1382,8 +1395,11 @@ function drawAnswerBox(doc, aval, L, opts) {
     const first = L.questions.slice(c * L.rows, (c + 1) * L.rows).find(x => x.tipo === 'obj');
     if (first) first.bubbles.forEach(bb => txt(bb.label, bb.x, L.qLabelY + 0.6, 6.8, 'bold', 'center'));
   }
+  const vz = vaziasDe(aval, opts.versao);
   L.questions.forEach(q => {
+    if (vz.has(q.idx)) doc.setTextColor(185);
     txt(q.labC, q.labelX, q.y + 1, 7, 'bold', 'right');
+    doc.setTextColor(0);
     q.bubbles.forEach(bb => bub(bb, false, q.dis));
   });
 }
@@ -1984,6 +2000,7 @@ function shuffle(arr, r) { for (let i = arr.length - 1; i > 0; i--) { const j = 
 const _versCache = new Map();
 function _qsDe(a) { return a.itens.map(it => Store.get(it.qid) || { tipo: 'obj', alternativas: [] }); }
 function ordemDe(a, v) {
+  if (ehAdapt(v) && temNivelAdapt(a)) return ordemAdapt(a, v);
   v = vBase(v || 0);
   if (temSorteio(a)) return ordemSorteio(a, v);
   const qids = a.itens.map(x => x.qid).join(',');
@@ -2044,6 +2061,49 @@ const ehAdapt = v => v != null && v >= ADAPT;
 const vBase = v => v != null && v >= ADAPT ? v - ADAPT : v;
 const nAltAdapt = a => Math.max(2, Math.min(4, +(a.adapt && a.adapt.nAlt) || 3));
 const fonteAdapt = a => Math.max(12, Math.min(28, +(a.adapt && a.adapt.fonte) || 16));
+// opções de conteúdo da adaptada: enunciado adaptado, origem da questão e composição por dificuldade
+const adaptCfg = a => (a && a.adapt) || {};
+const usaTextoAdapt = a => adaptCfg(a).texto !== false;
+const ocultaOrigem = a => adaptCfg(a).origem !== false;
+const temNivelAdapt = a => isBanco(a) && !!(adaptCfg(a).nivel && adaptCfg(a).nivel.ativo);
+// tira do começo do enunciado a origem da questão, como "(UFSC-2007)" ou "(Fuvest 2005 – adaptada)"
+const semOrigem = t => String(t || '').replace(/^\s*(\*\*)?\((?=[^)]*\d{2,4})[^)\n]{2,60}\)(\*\*)?[\s.:–-]*/, '');
+function enuncCopia(a, q, adp) {
+  let t = adp && usaTextoAdapt(a) && q.enunciadoAdapt && q.enunciadoAdapt.trim() ? q.enunciadoAdapt : (q.enunciado || '');
+  if (adp && ocultaOrigem(a)) t = semOrigem(t);
+  return t;
+}
+// prova adaptada com composição própria: as posições de objetivas da folha recebem as questões escolhidas
+// (por nível); as que sobram ficam vazias (-1) e não contam na nota. As demais posições não mudam.
+function ordemAdapt(a, v) {
+  const base = ordemDe(a, vBase(v)), qs = _qsDe(a), cfg = adaptCfg(a).nivel, qids = a.itens.map(x => x.qid).join(',');
+  const key = ['a', a.seed, v, qids, JSON.stringify(cfg), base.join(','), qs.map(q => nivelSort(q) + formaKey(formaDe(q)) + (q.enunciadoAdapt ? '*' : '')).join(',')].join('|');
+  if (_versCache.has(key)) return _versCache.get(key);
+  const formaPos = i => formaKey(formaDe(a.questoes && a.questoes[i] && a.questoes[i].tipo ? a.questoes[i] : qs[base[i]] || {}));
+  const posObj = base.map((ii, i) => ii >= 0 && formaPos(i) === 'o' ? i : -1).filter(i => i >= 0);
+  const { por } = poolSorteio(a), n = cfg.n || {};
+  const r = rngFrom(a.seed + ':' + v + ':adaptN:' + qids);
+  let esc = [];
+  [1, 2, 3].forEach(l => {
+    let lst = shuffle(por[l].slice(), r);
+    if (cfg.pref) lst = [...lst.filter(ii => qs[ii].enunciadoAdapt), ...lst.filter(ii => !qs[ii].enunciadoAdapt)];
+    esc.push(...lst.slice(0, Math.max(0, Math.min(+n[l] || 0, lst.length))));
+  });
+  if (cfg.primeiro === false && a.embQ) shuffle(esc, rngFrom(a.seed + ':' + v + ':adaptO:' + qids));
+  esc = esc.slice(0, posObj.length);
+  const ord = base.slice();
+  posObj.forEach((p, j) => ord[p] = j < esc.length ? esc[j] : -1);
+  if (_versCache.size > 5000) _versCache.clear();
+  _versCache.set(key, ord);
+  return ord;
+}
+// na adaptada com outra composição, os pesos são ajustados para a prova continuar valendo o mesmo total
+function fatorAdapt(a, v) {
+  if (!ehAdapt(v) || !temNivelAdapt(a)) return 1;
+  const s = ordemDe(a, v).reduce((t, ii) => t + (ii >= 0 ? pesoItem(a, ii) : 0), 0);
+  return s > 0 ? totalPts(a) / s : 1;
+}
+const vaziasDe = (a, v) => { const s = new Set(); if (isBanco(a) && ehAdapt(v) && temNivelAdapt(a)) ordemDe(a, v).forEach((ii, i) => { if (ii < 0) s.add(i); }); return s; };
 // texto "5" ou "5A" -> nº interno da versão (null se vazio, NaN se inválido)
 function lerVersao(a, txt) {
   const t = String(txt == null ? '' : txt).trim();
@@ -2096,14 +2156,16 @@ function slot(a, v, i) {
     return Object.assign({ item: i, peso: +q.peso || 0, anulada: !!q.anulada, key: (q.gab && q.gab[v]) || '', perm: null }, formaDe(q));
   }
   const ord = ordemDe(a, v);
-  const ii = ord[i], it = a.itens[ii] || {}, q = Store.get(it.qid);
+  const ii = ord[i];
+  if (ii === -1) return Object.assign({ item: -1, vazia: true, peso: 0, anulada: false, key: '', perm: [] }, formaDe(a.questoes[i] || { tipo: 'obj' }));
+  const it = a.itens[ii] || {}, q = Store.get(it.qid);
   const f = formaDe(a.questoes[i] && a.questoes[i].tipo ? a.questoes[i] : q);
   const perm = permOf(a, v, ii, q);
   let key = '';
   if (q && f.tipo === 'obj' && formaDe(q).tipo === 'obj') key = perm.map((o, j) => (q.corretas || []).includes(o) ? LETRAS[j] : '').join('');
   else if (q && f.tipo === 'vf' && q.tipo === 'vf') key = perm.map(o => (q.itens[o] || {}).v ? 'V' : 'F').join('');
   else if (q && f.tipo === 'num' && q.tipo === 'num') key = numKey(q.resposta, f) || '';
-  return Object.assign({ item: ii, peso: pesoItem(a, ii), anulada: !!it.anulada, key, perm }, f);
+  return Object.assign({ item: ii, peso: pesoItem(a, ii) * fatorAdapt(a, v), anulada: !!it.anulada, key, perm }, f);
 }
 function semGabarito(a) {
   if (isBanco(a)) return a.itens.filter(it => {
@@ -2768,6 +2830,7 @@ function grade(aval, rec) {
     const row = j => A[E.ini[i] + j] || [], nl = E.nl[i];
     const m = row(0);
     const s = slot(aval, v, i), peso = s.peso, item = s.item;
+    if (s.vazia) return { p: 0, st: 'vazia', item: -1 };
     if (s.tipo === 'dis') {
       if (m.length === 1) { const p = DIS_VALS[m[0]] * peso; pts += p; return { p, st: 'dis', item }; }
       pendDis++; return { p: 0, st: m.length ? 'mult' : 'branco', item };
@@ -3079,8 +3142,36 @@ function caixaAdaptadas(a, co, al) {
     </div>
     ${co.modo === 'alunos' ? `<p class="small">${nAmp || nAdp || nAA ? `Nesta turma: <b>${nAmp}</b> com prova ampliada, <b>${nAdp}</b> com adaptada e <b>${nAA}</b> com adaptada + ampliada.` : 'Nenhum aluno marcado nesta turma.'} <span class="muted">Marque quem recebe cada tipo na página da turma${a.turmaId ? ` (<a href="#turma-${esc(a.turmaId)}">abrir turma</a>)` : ''}.</span></p>` :
       `<div class="form-grid three"><label>Cópias ampliadas<input type="number" min="0" max="200" id="cad-amp" value="${co.amp || 0}"></label><label>Cópias adaptadas<input type="number" min="0" max="200" id="cad-adp" value="${co.adp || 0}"></label><label>Adaptadas + ampliadas<input type="number" min="0" max="200" id="cad-adpamp" value="${co.adpAmp || 0}"></label></div>`}
-    <p class="muted small">As ampliadas e as adaptadas saem em PDFs separados (um para cada tipo), cada prova com a sua folha de respostas. Não mude o nº de alternativas depois de imprimir as adaptadas.</p>
+    ${isBanco(a) ? conteudoAdapt(a) : ''}
+    <p class="muted small">As ampliadas e as adaptadas saem em PDFs separados (um para cada tipo), cada prova com a sua folha de respostas. Não mude as opções da adaptada (alternativas, texto e composição) depois de imprimir as adaptadas: a correção usa as opções salvas.</p>
   </details>`;
+}
+// opções de texto e de composição (fáceis, médias e difíceis) da prova adaptada
+function conteudoAdapt(a) {
+  const c = adaptCfg(a), nv = Object.assign({ ativo: false, n: {}, primeiro: true, pref: true }, c.nivel || {});
+  const qs = _qsDe(a), comTexto = qs.filter(q => q.enunciadoAdapt && q.enunciadoAdapt.trim()).length;
+  const { por } = poolSorteio(a);
+  const posObj = (a.questoes || []).filter(f => formaKey(formaDe(f)) === 'o').length;
+  const soma = [1, 2, 3].reduce((t, l) => t + Math.min(+(nv.n || {})[l] || 0, por[l].length), 0);
+  const semClass = qs.filter(q => formaDe(q).tipo === 'obj' && !nivelQ(q)).length;
+  const comTxtNivel = l => por[l].filter(ii => qs[ii].enunciadoAdapt && qs[ii].enunciadoAdapt.trim()).length;
+  return `<div class="adapt-cont">
+    <p class="small" style="margin:10px 0 4px"><b>Texto das questões na adaptada</b></p>
+    <label class="inl small"><input type="checkbox" data-adc="texto"${c.texto !== false ? ' checked' : ''}> Usar o <i>enunciado adaptado</i> (mais curto ou mais simples) quando a questão tiver um</label>
+    <span class="muted small">— ${comTexto} de ${qs.length} questões desta prova têm enunciado adaptado. Ele é escrito no editor da questão, em “Enunciado adaptado”.</span><br>
+    <label class="inl small"><input type="checkbox" data-adc="origem"${c.origem !== false ? ' checked' : ''}> Esconder a origem da questão no começo do enunciado (ex.: “(UFSC-2007)”)</label>
+    <p class="small" style="margin:10px 0 4px"><b>Composição da adaptada</b></p>
+    <label class="inl small"><input type="checkbox" data-adc="nivel"${nv.ativo ? ' checked' : ''}> Escolher quantas questões objetivas fáceis, médias e difíceis vão na prova adaptada</label>
+    ${nv.ativo ? `<table class="tbl" style="max-width:520px;margin-top:6px"><thead><tr><th>Nível</th><th class="num">Na lista</th><th class="num">Com texto adaptado</th><th class="num">Na adaptada</th></tr></thead><tbody>
+      ${[1, 2, 3].map(l => `<tr><td><span class="dif dif${l}">${NIVEIS[l]}</span></td><td class="num">${por[l].length}</td><td class="num">${comTxtNivel(l)}</td><td class="num"><input type="number" min="0" max="${por[l].length}" data-adn="${l}" value="${Math.min(+(nv.n || {})[l] || 0, por[l].length)}" style="width:70px"></td></tr>`).join('')}
+      </tbody></table>
+      <p class="small">A adaptada terá <b>${Math.min(soma, posObj)}</b> objetiva${Math.min(soma, posObj) === 1 ? '' : 's'}${(a.questoes || []).length > posObj ? ' (as discursivas, V ou F e numéricas continuam iguais)' : ''}; a prova normal tem ${posObj}. A nota é recalculada para a adaptada continuar valendo ${fmt2(totalPts(a))} pontos.</p>
+      ${soma > posObj ? `<p class="warn small">A soma passa de ${posObj}, que é o número de linhas de objetivas da folha. Só as ${posObj} primeiras (das fáceis para as difíceis) entram.</p>` : ''}
+      ${semClass ? `<p class="muted small">${semClass} objetiva${semClass > 1 ? 's' : ''} sem dificuldade classificada conta${semClass > 1 ? 'm' : ''} como média.</p>` : ''}
+      <label class="inl small"><input type="checkbox" data-adc="primeiro"${nv.primeiro !== false ? ' checked' : ''}> Colocar as fáceis primeiro, depois as médias e as difíceis</label><br>
+      <label class="inl small"><input type="checkbox" data-adc="pref"${nv.pref !== false ? ' checked' : ''}> Dar preferência às questões que têm enunciado adaptado</label>
+      <p class="muted small">Na adaptada, as linhas da folha que sobram ficam sem questão (o número delas sai em cinza e não conta na nota). Coloque na lista mais questões de cada nível do que a prova normal usa, para a adaptada ter de onde escolher.</p>` : ''}
+  </div>`;
 }
 function tabFolhas(a, t) {
   const o = S.sheetOpts;
@@ -3292,6 +3383,7 @@ function buildDevolutivas(jsPDF, a) {
     a.questoes.forEach((_, i) => {
       if (y > BOT) { doc.addPage(); y = 20; headT(); }
       const d = g.det[i], s = slot(a, v, i);
+      if (s.vazia) return;
       const marcou = respTexto(a, rec, E, i) || '—';
       const certa = s.tipo === 'dis' ? '—' : s.tipo === 'num' ? (s.key ? fmtDig(s.key, s.dec) : '?') : s.key || '?';
       const resultado = s.tipo === 'dis' ? (d.st === 'dis' ? 'Corrigida' : 'Sem nota') : ST[d.st] || d.st;
@@ -3746,6 +3838,27 @@ function bindView() {
     if (el.id === 'cad-adp') S.cadOpts.adp = Math.max(0, Math.min(200, Math.round(+el.value) || 0));
     if (el.id === 'cad-adpamp') S.cadOpts.adpAmp = Math.max(0, Math.min(200, Math.round(+el.value) || 0));
     if (['cad-amp', 'cad-adp', 'cad-adpamp', 'ad-fonte', 'ad-nalt'].includes(el.id)) S.cadOpts.adOpen = true;
+    if (el.dataset.adc != null || el.dataset.adn != null) {
+      const d = S.route.startsWith('aval-') && Store.get(S.route.slice(5));
+      if (d) {
+        const ad = Object.assign({ fonte: 16, nAlt: 3 }, d.adapt);
+        const nv = Object.assign({ ativo: false, n: {}, primeiro: true, pref: true }, ad.nivel);
+        nv.n = Object.assign({}, nv.n);
+        const k = el.dataset.adc;
+        if (k === 'texto' || k === 'origem') ad[k] = el.checked;
+        else if (k === 'nivel') {
+          nv.ativo = el.checked;
+          // primeira vez: sugere a mesma quantidade da prova normal, puxando para as fáceis
+          if (el.checked && ![1, 2, 3].some(l => +nv.n[l])) {
+            const { por } = poolSorteio(d), posObj = (d.questoes || []).filter(f => formaKey(formaDe(f)) === 'o').length;
+            let falta = posObj; [1, 2, 3].forEach(l => { nv.n[l] = Math.min(por[l].length, falta); falta -= nv.n[l]; });
+          }
+        } else if (k) nv[k] = el.checked;
+        if (el.dataset.adn != null) nv.n[el.dataset.adn] = Math.max(0, Math.round(+el.value) || 0);
+        ad.nivel = nv; d.adapt = ad; Store.put(d.id, d);
+        S.cadOpts.adOpen = true; render();
+      }
+    }
     if (el.id === 'ad-fonte' || el.id === 'ad-nalt') {
       const d = S.route.startsWith('aval-') && Store.get(S.route.slice(5));
       if (d) { d.adapt = Object.assign({ fonte: 16, nAlt: 3 }, d.adapt, { [el.id === 'ad-fonte' ? 'fonte' : 'nAlt']: +el.value }); Store.put(d.id, d); }
@@ -4368,6 +4481,7 @@ const Notas = {
       v: multiVersao(a) ? vlabel(a, v) : null, pts: g.pts, tot: totalPts(a), ac: g.acertos, nObj: g.nObj, pend: g.pendDis,
       q: a.questoes.map((_, i) => {
         const s = slot(a, v, i), d = g.det[i], m = A[E.ini[i]] || [];
+        if (s.vazia) return { vz: 1, tipo: s.tipo, st: 'vazia', p: 0, peso: 0 };
         return {
           ii: isBanco(a) ? s.item : null, tipo: s.tipo, st: d.st, p: d.p, peso: s.peso, anul: !!s.anulada, perm: s.perm || null,
           m: s.tipo === 'obj' ? m : null, resp: respTexto(a, rec, E, i),
@@ -4566,6 +4680,7 @@ const Notas = {
     p.q.forEach(q => { if (!q.as || q.anul || q.tipo === 'dis' && q.st !== 'dis') return; const o = assuntos[q.as] || (assuntos[q.as] = { s: 0, t: 0 }); o.s += q.p; o.t += q.peso; });
     const listaAs = Object.entries(assuntos).filter(([, o]) => o.t > 0).map(([nome, o]) => ({ nome, pct: o.s / o.t })).sort((x, y) => x.pct - y.pct);
     const questao = (q, i) => {
+      if (q.vz) return '';
       const Q = C.qs && q.ii != null ? C.qs[q.ii] : null;
       let corpo = '';
       if (Q) {
@@ -4706,7 +4821,7 @@ const Mail = {
 </tr></table>
 ${p.pend ? `<p style="font-size:14px;color:#8a5a00">${p.pend} questão(ões) discursiva(s) ainda sem nota. A nota final pode mudar.</p>` : ''}
 <table style="border-collapse:collapse;width:100%;margin-top:8px"><thead><tr style="background:#f6f6f6"><th style="${td}">Questão</th><th style="${td}">Sua resposta</th><th style="${td}">Resposta certa</th><th style="${td}">Resultado</th><th style="${td};text-align:right">Pontos</th></tr></thead><tbody>
-${p.q.map((q, i) => `<tr><td style="${td}">${i + 1}</td><td style="${td}">${esc(resp(q))}</td><td style="${td}">${esc(certa(q))}</td><td style="${td};color:${cor(q)};font-weight:bold">${esc(st(q))}</td><td style="${td};text-align:right">${fmt(q.p, 2)} / ${fmt2(q.peso)}</td></tr>`).join('')}
+${p.q.map((q, i) => q.vz ? '' : `<tr><td style="${td}">${i + 1}</td><td style="${td}">${esc(resp(q))}</td><td style="${td}">${esc(certa(q))}</td><td style="${td};color:${cor(q)};font-weight:bold">${esc(st(q))}</td><td style="${td};text-align:right">${fmt(q.p, 2)} / ${fmt2(q.peso)}</td></tr>`).join('')}
 </tbody></table>
 ${listaAs.length > 1 ? `<p style="font-size:14px;margin-top:16px"><b>Desempenho por assunto</b></p><ul style="font-size:14px;padding-left:18px">${listaAs.map(x => `<li>${esc(x.k)}: ${x.pct}%</li>`).join('')}</ul>` : ''}
 ${link ? `<p style="font-size:14px;margin-top:16px">Para ver as questões completas, com o que você marcou e a resposta certa, abra a sua correção:<br><a href="${esc(link.url)}" style="color:#0b6b57;font-weight:bold">Ver minha correção</a> &nbsp;<span style="color:#666">(código ${esc(link.cod)})</span></p>` : ''}
@@ -4716,7 +4831,7 @@ ${assinatura ? `<p style="font-size:14px;color:#555">${esc(assinatura)}</p>` : '
     const texto = [`Olá, ${prim}!`, '', `Resultado da avaliação ${a.titulo || 'Avaliação'}${info ? ' (' + info + ')' : ''}.`, '',
       `Nota: ${fmt(p.pts)} / ${fmt2(p.tot)}`, `Objetivas certas: ${p.ac} / ${p.nObj}`,
       p.pend ? `${p.pend} questão(ões) discursiva(s) ainda sem nota.` : '', '',
-      ...p.q.map((q, i) => `Questão ${i + 1}: ${st(q)}` + (q.tipo === 'dis' ? '' : ` (sua resposta: ${resp(q)}; certa: ${certa(q)})`) + ` – ${fmt(q.p, 2)}/${fmt2(q.peso)}`),
+      ...p.q.flatMap((q, i) => q.vz ? [] : [`Questão ${i + 1}: ${st(q)}` + (q.tipo === 'dis' ? '' : ` (sua resposta: ${resp(q)}; certa: ${certa(q)})`) + ` – ${fmt(q.p, 2)}/${fmt2(q.peso)}`]),
       '', link ? `Sua correção completa: ${link.url} (código ${link.cod})` : '', '', 'Dúvidas sobre a correção? É só responder este e-mail.', assinatura].filter((x, i, arr) => x !== '' || arr[i - 1] !== '').join('\n');
     return { assunto, html, texto };
   },
