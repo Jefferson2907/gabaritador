@@ -3197,8 +3197,9 @@ function tabFolhas(a, t) {
       ${caixaAdaptadas(a, co, al)}
       <label class="inl small"><input type="checkbox" id="cad-duplex"${co.duplex ? ' checked' : ''}> Vou imprimir frente e verso</label>
       <p class="muted small" style="margin:2px 0 0 22px">Assim cada caderno e cada folha de respostas começam numa folha de papel nova.</p>
-      <div class="row"><button class="btn primary big" data-act="caderno">Baixar caderno (PDF)</button><button class="btn" data-act="gab-prof">Gabarito do professor (PDF)</button></div>
+      <div class="row"><button class="btn primary big" data-act="caderno">Baixar caderno (PDF)</button><button class="btn" data-act="gab-prof">Gabarito do professor (PDF)</button><button class="btn" data-act="moodle">Baixar para o Moodle (XML)</button></div>
       <p id="cad-msg" class="muted small"></p>
+      <p class="muted small">Para fazer a prova no Moodle: em <b>Banco de questões → Importar</b>, escolha o formato <b>Moodle XML</b> e envie o arquivo. As questões vão para a categoria “Gabaritador / ${esc(a.titulo || 'Avaliação')}”${temSorteio(a) ? ', separadas em Fáceis, Médias e Difíceis (use “Adicionar questão aleatória” de cada categoria para repetir o sorteio)' : ''}; depois crie um Questionário e adicione-as. As V ou F viram questões “Cloze” com uma lista Verdadeiro/Falso por item.</p>
     </div>` : `<div class="card"><h3>Caderno de prova</h3><p class="muted">Esta avaliação foi criada só com o gabarito. Para gerar o caderno com as questões, crie uma nova avaliação escolhendo <b>"Escrever as questões aqui"</b>.</p><button class="btn sm" data-act="gab-prof">Gabarito do professor (PDF)</button></div>`;
   return `<div class="two wide-left">
     <div>${cad}
@@ -4029,6 +4030,7 @@ async function act(name, b, e) {
     case 'pdf': await gerarPdf(a); break;
     case 'caderno': await gerarCaderno(a); break;
     case 'gab-prof': await gerarGabProf(a); break;
+    case 'moodle': await baixarMoodle(a); break;
     case 'modo': {
       const d = S.draft, m = b.dataset.m;
       if (m === 'banco') Object.assign(d, { modo: 'banco', itens: [], questoes: [], seed: uid('s'), embQ: true, embA: true, mostrarPeso: true, pesoAuto: true, instrucoes: INSTR_PADRAO, folha: 'cabecalho', embTodas: true });
@@ -4279,6 +4281,89 @@ async function questoesComImagens(a) {
   }
   if (!(await prepararEquacoes(textos))) toast('Não consegui carregar o desenho das equações; elas vão sair como texto ($...$) no PDF.', true);
   return map;
+}
+// ---------- exportação para o Moodle (XML do banco de questões) ----------
+// texto rico -> HTML do Moodle; equações $...$ viram \( ... \) (filtro MathJax do Moodle)
+function moodleHTML(src) {
+  return parseRich(src || '').map(runs => runs.map(r => {
+    if (r.eq) return '\\(' + esc(r.t) + '\\)';
+    let h = esc(r.t);
+    if (r.b) h = '<b>' + h + '</b>';
+    if (r.i) h = '<i>' + h + '</i>';
+    if (r.sup) h = '<sup>' + h + '</sup>';
+    if (r.sub) h = '<sub>' + h + '</sub>';
+    return h;
+  }).join('')).map(l => '<p>' + (l || '&nbsp;') + '</p>').join('');
+}
+const cdata = t => '<![CDATA[' + String(t).split(']]>').join(']]]]><![CDATA[>') + ']]>';
+const xesc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const numMoodle = v => String(+v || 0);
+async function moodleXML(a) {
+  const out = ['<?xml version="1.0" encoding="UTF-8"?>', '<quiz>'];
+  const base = '$course$/top/Gabaritador/' + (a.titulo || 'Avaliação').replace(/\//g, '-');
+  const porNivel = temSorteio(a);
+  const cat = c => out.push(`  <question type="category"><category><text>${xesc(c)}</text></category><info format="html"><text></text></info></question>`);
+  let catAtual = null, n = 0;
+  const pend = [];
+  for (let ii = 0; ii < (a.itens || []).length; ii++) {
+    const it = a.itens[ii], q = Store.get(it.qid);
+    if (!q || it.anulada) continue;
+    pend.push({ ii, it, q, nv: nivelSort(q) });
+  }
+  if (porNivel) pend.sort((x, y) => (formaDe(x.q).tipo === 'obj' ? x.nv : 9) - (formaDe(y.q).tipo === 'obj' ? y.nv : 9) || x.ii - y.ii);
+  for (const { ii, q, nv } of pend) {
+    const c = porNivel ? base + '/' + (formaDe(q).tipo === 'obj' ? { 1: 'Fáceis', 2: 'Médias', 3: 'Difíceis' }[nv] : 'Fixas') : base;
+    if (c !== catAtual) { cat(c); catAtual = c; }
+    n++;
+    const nome = String(ii + 1).padStart(2, '0') + ' - ' + (q.assunto || formaDe(q).tipo);
+    let html = moodleHTML(q.enunciado), arq = '';
+    if (q.img) {
+      const src = q.img.startsWith('data:') ? q.img : await imgData(q.img);
+      const m = /^data:image\/(png|jpe?g|gif|webp);base64,(.*)$/is.exec(src || '');
+      if (m) {
+        const nomeImg = 'fig' + (ii + 1) + '.' + m[1].toLowerCase().replace('jpeg', 'jpg');
+        html += `<p><img src="@@PLUGINFILE@@/${nomeImg}" alt="Figura da questão" style="max-width:100%;width:${Math.round(q.imgLarg || 60)}%"></p>`;
+        arq = `<file name="${nomeImg}" path="/" encoding="base64">${m[2].replace(/\s+/g, '')}</file>`;
+      }
+    }
+    const peso = numMoodle(Math.round(pesoItem(a, ii) * 1000) / 1000 || 1);
+    const qt = (h) => `<questiontext format="html"><text>${cdata(h)}</text>${arq}</questiontext>`;
+    const head = (tipo, h) => `  <question type="${tipo}">\n    <name><text>${xesc(nome)}</text></name>\n    ${qt(h)}\n    <generalfeedback format="html"><text></text></generalfeedback>\n    <defaultgrade>${peso}</defaultgrade>\n    <penalty>0</penalty>\n    <hidden>0</hidden>`;
+    const tipo = formaDe(q).tipo;
+    if (tipo === 'obj') {
+      const corr = new Set(q.corretas || []);
+      out.push(head('multichoice', html) + `
+    <single>true</single>
+    <shuffleanswers>${q.fixarAlt || a.embA === false ? 0 : 1}</shuffleanswers>
+    <answernumbering>abc</answernumbering>
+    <showstandardinstruction>0</showstandardinstruction>
+` + (q.alternativas || []).map((t, k) => `    <answer fraction="${corr.has(k) ? 100 : 0}" format="html"><text>${cdata(moodleHTML(t).replace(/^<p>|<\/p>$/g, ''))}</text><feedback format="html"><text></text></feedback></answer>`).join('\n') + '\n  </question>');
+    } else if (tipo === 'vf') {
+      // cada item vira uma lista suspensa Verdadeiro/Falso (questão Cloze), com nota parcial por item
+      const itens = (q.itens || []).map((x, k) => `<p>${k + 1}) ${moodleHTML(x.t).replace(/^<p>|<\/p>$/g, '').replace(/[{}]/g, '')} {1:MULTICHOICE:${x.v ? '=Verdadeiro~Falso' : 'Verdadeiro~=Falso'}}</p>`).join('');
+      out.push(`  <question type="cloze">\n    <name><text>${xesc(nome)}</text></name>\n    ${qt(html + itens)}\n    <generalfeedback format="html"><text></text></generalfeedback>\n    <penalty>0</penalty>\n    <hidden>0</hidden>\n  </question>`);
+    } else if (tipo === 'num') {
+      out.push(head('numerical', html) + `
+    <answer fraction="100"><text>${numMoodle(q.resposta)}</text><tolerance>0</tolerance><feedback format="html"><text></text></feedback></answer>
+  </question>`);
+    } else {
+      out.push(head('essay', html) + `
+    <responseformat>editor</responseformat>
+    <responserequired>1</responserequired>
+    <responsefieldlines>${Math.max(5, Math.min(40, (+q.linhas || 8) * 2))}</responsefieldlines>
+    <attachments>0</attachments>
+    <graderinfo format="html"><text></text></graderinfo>
+  </question>`);
+    }
+  }
+  out.push('</quiz>');
+  return { xml: out.join('\n'), n };
+}
+async function baixarMoodle(a) {
+  if (!isBanco(a)) { toast('Esta avaliação tem só o gabarito; não há questões para levar ao Moodle.', true); return; }
+  const { xml, n } = await moodleXML(a);
+  if (!n) { toast('A avaliação não tem questões.', true); return; }
+  if (await baixar('moodle-' + slug(a.titulo || 'avaliacao') + '.xml', new Blob([xml], { type: 'application/xml' }))) toast(n + ' questões exportadas para o formato do Moodle.');
 }
 // ---------- código de identificação das provas impressas ----------
 function garantirCodigo(a) {
