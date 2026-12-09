@@ -1984,6 +1984,56 @@ const isBanco = a => !!a && a.modo === 'banco';
 const fmtPts = p => fmt(p, 2) + (Math.abs(p - 1) < 1e-9 ? ' ponto' : ' pontos');
 const totalItens = a => totalPts(a);
 const questoesBanco = () => Store.all('questao').sort((a, b) => (b.atualizada || 0) - (a.atualizada || 0));
+// ---------- questões repetidas ----------
+// duas questões são iguais quando têm o mesmo tipo, o mesmo enunciado (sem acentos, maiúsculas, pontuação e
+// formatação), as mesmas alternativas (em qualquer ordem) com a mesma resposta certa, os mesmos itens de V ou F ou
+// a mesma resposta numérica, e ambas têm (ou não têm) figura
+const normQ = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+function chaveQ(q) {
+  const t = formaDe(q).tipo, p = [t, normQ(q.enunciado), q.img ? 'img' : ''];
+  if (t === 'obj') { const al = (q.alternativas || []).map(normQ); p.push(al.slice().sort().join('|'), (q.corretas || []).map(i => al[i]).sort().join('|')); }
+  else if (t === 'vf') p.push((q.itens || []).map(x => normQ(x.t) + (x.v ? '+' : '-')).sort().join('|'));
+  else if (t === 'num') p.push(String(q.resposta));
+  return p.join('#');
+}
+const temTextoQ = q => !!normQ(q.enunciado);
+function repetidaDe(q) {
+  if (!temTextoQ(q)) return null;
+  const k = chaveQ(q);
+  return questoesBanco().find(o => o.id !== q.id && chaveQ(o) === k) || null;
+}
+// grupos de questões iguais no banco, com as provas em que cada cópia aparece
+function gruposRepetidas() {
+  const g = new Map(), usos = {};
+  avals().filter(isBanco).forEach(a => (a.itens || []).forEach(it => (usos[it.qid] = usos[it.qid] || []).push(a.titulo || 'Avaliação')));
+  questoesBanco().forEach(q => { if (!temTextoQ(q)) return; const k = chaveQ(q); if (!g.has(k)) g.set(k, []); g.get(k).push(q); });
+  return [...g.values()].filter(v => v.length > 1).map(v => {
+    v.sort((a, b) => (usos[b.id] ? 1 : 0) - (usos[a.id] ? 1 : 0) || (a.criada || 0) - (b.criada || 0));
+    // fica a primeira (a que está em uso ou, se nenhuma está, a mais antiga); as outras cópias sem uso podem sair
+    return { qs: v, usos, sobra: v.slice(1).filter(q => !usos[q.id]) };
+  });
+}
+function verRepetidas() {
+  const draw = () => {
+    const gs = gruposRepetidas(), nSai = gs.reduce((t, g) => t + g.sobra.length, 0);
+    const presas = gs.filter(g => g.qs.filter(q => g.usos[q.id]).length > 1).length;
+    return `<div class="row between"><h3>Questões repetidas</h3><button class="btn ghost sm" data-close>✕</button></div>
+      ${gs.length ? `<p class="muted small">${gs.length} grupo${gs.length > 1 ? 's' : ''} de questões iguais. Em cada grupo fica a cópia que já está em alguma prova (ou a mais antiga); as cópias que não estão em nenhuma prova podem ser removidas.${presas ? ` Em ${presas} grupo${presas > 1 ? 's' : ''}, mais de uma cópia está em uso em provas diferentes: essas ficam, para não mudar as provas já impressas ou corrigidas.` : ''}</p>
+      <div class="pick">${gs.map(g => `<div class="card qitem"><div class="qp-en">${richHTML(String(g.qs[0].enunciado || '').slice(0, 220))}${String(g.qs[0].enunciado || '').length > 220 ? '…' : ''}</div>
+        <ul class="small">${g.qs.map((q, j) => `<li>${j === 0 ? '<b>fica</b>' : g.sobra.includes(q) ? '<span class="warn">sai</span>' : '<b>fica</b> (em uso)'} — ${esc(q.disciplina || 'sem disciplina')}${q.assunto ? ' · ' + esc(q.assunto) : ''}${g.usos[q.id] ? ` <span class="muted">— em: ${esc(g.usos[q.id].join(', '))}</span>` : ' <span class="muted">— em nenhuma prova</span>'}</li>`).join('')}</ul></div>`).join('')}</div>
+      <div class="row end"><button class="btn primary" data-rep-rm${nSai ? '' : ' disabled'}>Remover ${nSai} cópia${nSai === 1 ? '' : 's'} sem uso</button></div>`
+      : '<p>Não há questões repetidas no banco.</p>'}`;
+  };
+  const m = modal(draw(), 'wide'), box = m.querySelector('.modal');
+  box.addEventListener('click', async e => {
+    if (!e.target.closest('[data-rep-rm]')) return;
+    const sai = gruposRepetidas().flatMap(g => g.sobra);
+    if (!sai.length || !(await ask(`Remover ${sai.length} questão(ões) repetida(s) do banco? Elas não estão em nenhuma prova.`, 'Remover'))) return;
+    for (const q of sai) { if (Escola.meus.has(q.id)) { try { await Escola.descompartilhar(Escola.uid, q.id); } catch (err) { } } Store.del(q.id); }
+    toast(sai.length + ' questão(ões) repetida(s) removida(s).');
+    box.innerHTML = draw(); render();
+  });
+}
 const disciplinas = () => [...new Set([...questoesBanco().map(q => q.disciplina), ...avals().map(a => a.disciplina)].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
 const SIMBOLOS = 'Δ Ω μ π θ λ ε ρ σ α β γ ω φ η τ ν Φ Σ √ ≤ ≥ ≠ ≈ ≡ ∝ × · ÷ ± ° ∞ → ⇒ ∫ ∂ ∑ ℓ ħ ′ ² ³ ½'.split(' ');
 const INSTR_PADRAO = 'Leia cada questão com atenção. Marque suas respostas na **folha de respostas**, preenchendo totalmente o círculo com caneta azul ou preta. Não é permitido o uso de corretivo.';
@@ -2207,7 +2257,7 @@ function viewBanco() {
   const t = f.txt.trim().toLowerCase();
   const list = all.filter(q => (!f.disc || q.disciplina === f.disc) && (!f.dif || String(nivelQ(q)) === f.dif) && (!f.tipo || formaDe(q).tipo === f.tipo) && (!t || (richPlain(q.enunciado) + ' ' + (q.assunto || '') + ' ' + (q.alternativas || []).join(' ') + ' ' + (q.itens || []).map(x => x.t).join(' ')).toLowerCase().includes(t)));
   return `<div class="head"><div><h1>Banco de questões</h1><p class="muted">Suas questões ficam aqui para reaproveitar em outras provas.</p></div>
-    <button class="btn primary" data-act="nova-questao">+ Nova questão</button></div>
+    <div class="row"><button class="btn" data-act="repetidas">Procurar repetidas</button><button class="btn primary" data-act="nova-questao">+ Nova questão</button></div></div>
     ${all.length ? `<div class="filters card"><input id="bf-txt" placeholder="Buscar no enunciado, alternativas ou assunto…" value="${esc(f.txt)}">
       <select id="bf-disc"><option value="">Todas as disciplinas</option>${disciplinas().map(d => `<option${d === f.disc ? ' selected' : ''}>${esc(d)}</option>`).join('')}</select>
       ${selTipo('bf-tipo', f.tipo || '')}${selDif('bf-dif', f.dif)}
@@ -2391,6 +2441,8 @@ function editarQuestao(orig, onSaved) {
       if (qd.disciplina) S.ultDisc = qd.disciplina;
       const out = JSON.parse(JSON.stringify(qd));
       if (JSON.stringify(out).length > 250000) { toast('A imagem está grande demais. Use uma imagem menor.', true); return; }
+      const igual = repetidaDe(out);
+      if (igual) { toast('Já existe uma questão igual no banco' + (igual.disciplina || igual.assunto ? ` (${[igual.disciplina, igual.assunto].filter(Boolean).join(' · ')})` : '') + '. Use a que já existe em vez de criar outra.', true); return; }
       Store.put(out.id, out);
       Escola.aoSalvarQuestao(out);
       m.remove();
@@ -2423,7 +2475,8 @@ function escolherDoBanco(jaUsadas, disc, onAdd) {
   const f = { txt: '', disc: disc || '', dif: '', tipo: '' };
   const draw = () => {
     const t = f.txt.trim().toLowerCase();
-    const list = questoesBanco().filter(q => !jaUsadas.has(q.id) && (!f.disc || q.disciplina === f.disc) && (!f.dif || String(nivelQ(q)) === f.dif) && (!f.tipo || formaDe(q).tipo === f.tipo) && (!t || (richPlain(q.enunciado) + ' ' + (q.assunto || '')).toLowerCase().includes(t)));
+    const kUsadas = new Set([...jaUsadas].map(id => Store.get(id)).filter(Boolean).map(chaveQ));
+    const list = questoesBanco().filter(q => !jaUsadas.has(q.id) && !(temTextoQ(q) && kUsadas.has(chaveQ(q))) && (!f.disc || q.disciplina === f.disc) && (!f.dif || String(nivelQ(q)) === f.dif) && (!f.tipo || formaDe(q).tipo === f.tipo) && (!t || (richPlain(q.enunciado) + ' ' + (q.assunto || '')).toLowerCase().includes(t)));
     return `<div class="row between"><h3>Adicionar do banco de questões</h3><button class="btn ghost sm" data-close>✕</button></div>
       <div class="filters"><input id="pk-txt" placeholder="Buscar…" value="${esc(f.txt)}"><select id="pk-disc"><option value="">Todas as disciplinas</option>${disciplinas().map(d => `<option${d === f.disc ? ' selected' : ''}>${esc(d)}</option>`).join('')}</select>${selTipo('pk-tipo', f.tipo)}${selDif('pk-dif', f.dif)}${list.length ? `<button class="btn sm ghost" data-pk-todas>Selecionar as ${list.length}</button>` : ''}</div>
       <div class="pick">${list.map(q => `<label class="pick-it${sel.has(q.id) ? ' on' : ''}"><input type="checkbox" data-pick="${q.id}"${sel.has(q.id) ? ' checked' : ''}><div>${qCard(q, 0, ' ')}</div></label>`).join('') || '<p class="muted">Nenhuma questão disponível' + (questoesBanco().length ? ' com esse filtro.' : '. Crie questões primeiro.') + '</p>'}</div>
@@ -2648,6 +2701,7 @@ const Escola = {
     delete q.autor; delete q.compartilhada;
     q.kind = 'questao'; q.id = uid('qs'); q.criada = q.atualizada = Date.now();
     q.origem = { autor, qid };
+    const igual = repetidaDe(q); if (igual) return igual;   // já existe uma igual no meu banco: usa a que existe
     Store.put(q.id, q);
     return q;
   }
@@ -3875,11 +3929,23 @@ function bindView() {
         let d; try { d = JSON.parse(txt); } catch (e) { toast('Arquivo inválido.', true); return; }
         const docs = d && d.docs; if (!docs || typeof docs !== 'object') { toast('Este arquivo não é um backup do Gabaritador.', true); return; }
         const ids = Object.keys(docs).filter(k => docs[k] && docs[k].kind);
-        if (!(await ask(`Importar ${ids.length} item(ns)? Itens com o mesmo identificador serão substituídos; os demais dados continuam.`, 'Importar', false))) return;
-        let limpas = 0;
-        Store.lote(() => ids.forEach(k => { const doc = docs[k]; if (doc.kind === 'questao' && doc.img != null && !imgSegura(doc.img)) { delete doc.img; limpas++; } Store.put(k, doc); }));
+        if (!(await ask(`Importar ${ids.length} item(ns)? Itens com o mesmo identificador serão substituídos; os demais dados continuam. Questões iguais a outras que já estão no banco não entram.`, 'Importar', false))) return;
+        // questões repetidas: não entram, a menos que uma avaliação do próprio arquivo use aquela cópia
+        const idsSet = new Set(ids), usadasArq = new Set();
+        ids.forEach(k => { const d2 = docs[k]; if (d2.kind === 'aval') (d2.itens || []).forEach(it => usadasArq.add(it.qid)); });
+        const vistas = new Set(questoesBanco().filter(q => !idsSet.has(q.id) && temTextoQ(q)).map(chaveQ));
+        let limpas = 0, iguais = 0, n = 0;
+        const ordem = ids.slice().sort((x, y) => (usadasArq.has(y) ? 1 : 0) - (usadasArq.has(x) ? 1 : 0));
+        Store.lote(() => ordem.forEach(k => {
+          const doc = docs[k];
+          if (doc.kind === 'questao') {
+            if (doc.img != null && !imgSegura(doc.img)) { delete doc.img; limpas++; }
+            if (temTextoQ(doc)) { const ch = chaveQ(doc); if (vistas.has(ch) && !usadasArq.has(k)) { iguais++; return; } vistas.add(ch); }
+          }
+          Store.put(k, doc); n++;
+        }));
         if (limpas) toast(limpas + ' imagem(ns) com formato inválido foram descartadas na importação.', true);
-        toast(ids.length + ' item(ns) importado(s).'); render();
+        toast(n + ' item(ns) importado(s).' + (iguais ? ` ${iguais} questão(ões) repetida(s) ficou(ficaram) de fora.` : '')); render();
       });
     }
     if (el.id === 'in-cam' || el.id === 'in-cam2' || el.id === 'in-files') { const a = Store.get(S.route.slice(5)); if (a && el.files.length) processFiles(a, el.files); el.value = ''; }
@@ -4122,7 +4188,12 @@ async function act(name, b, e) {
     }
     case 'nova-questao': editarQuestao(null, () => render()); break;
     case 'edit-questao': editarQuestao(Store.get(b.dataset.id), () => render()); break;
-    case 'dup-questao': { const q = JSON.parse(JSON.stringify(Store.get(b.dataset.id))); q.id = uid('qs'); q.atualizada = q.criada = Date.now(); Store.put(q.id, q); toast('Questão duplicada.'); render(); break; }
+    case 'dup-questao': {
+      // a cópia abre no editor e só é salva depois de alterada (o banco não aceita duas questões iguais)
+      const q = JSON.parse(JSON.stringify(Store.get(b.dataset.id))); q.id = uid('qs'); q.atualizada = q.criada = Date.now();
+      editarQuestao(q, () => render()); toast('Altere a cópia (por exemplo, os valores) antes de salvar.');
+      break;
+    }
     case 'del-questao': {
       const id = b.dataset.id;
       const usada = avals().filter(x => isBanco(x) && x.itens.some(it => it.qid === id));
@@ -4131,10 +4202,17 @@ async function act(name, b, e) {
       if (await ask(comp ? 'Excluir esta questão? Ela também sai do banco da escola.' : 'Excluir esta questão do banco?', 'Excluir')) { if (comp) await Escola.descompartilhar(Escola.uid, id); Store.del(id); render(); }
       break;
     }
+    case 'repetidas': verRepetidas(); break;
     case 'it-nova': case 'it-banco': {
       const d = S.draft;
       const addIds = ids => {
-        ids.forEach(qid => { if (d.itens.length < maxItens(d)) d.itens.push({ qid, peso: 1, anulada: false }); });
+        const ks = new Set(d.itens.map(it => Store.get(it.qid)).filter(Boolean).map(chaveQ)); let iguais = 0;
+        ids.forEach(qid => {
+          const q = Store.get(qid), k = q && temTextoQ(q) ? chaveQ(q) : null;
+          if (k && ks.has(k)) { iguais++; return; }
+          if (d.itens.length < maxItens(d)) { d.itens.push({ qid, peso: 1, anulada: false }); if (k) ks.add(k); }
+        });
+        if (iguais) toast(iguais + ' questão(ões) igual(is) a outra(s) desta prova não foi(foram) adicionada(s).', true);
         if (d.pesoAuto) distribuirPesos(d);
         S.dirty = true; render();
       };
