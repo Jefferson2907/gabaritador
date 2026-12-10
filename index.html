@@ -519,7 +519,7 @@ function fmtDig(s, dec) {
 function instrNum(f, col) {
   const exDig = f.dec ? '45'.padStart(f.dig, '0').slice(-f.dig) : '7'.padStart(f.dig, '0');
   const ex = fmtDig(exDig, f.dec) + (f.dig > 1 ? ' → ' + exDig.split('').join(', ') : '');
-  if (col) return `Resposta numérica: na folha de respostas, escreva o número nos ${f.dig} quadrinho${f.dig > 1 ? 's' : ''}${f.dec ? `, com ${f.dec} algarismo${f.dec > 1 ? 's' : ''} depois da vírgula` : ''}, completando com zeros à esquerda, e pinte em cada coluna o algarismo escrito (ex.: ${ex}).`;
+  if (col) return `Resposta numérica: na folha de respostas, escreva o número ${f.dig > 1 ? `nos ${f.dig} quadrinhos` : 'no quadrinho'}${f.dec ? `, com ${f.dec} algarismo${f.dec > 1 ? 's' : ''} depois da vírgula` : ''}${f.dig > 1 ? ', completando com zeros à esquerda,' : ''} e pinte em cada coluna o algarismo escrito (ex.: ${ex}).`;
   return `Resposta numérica: marque na folha de respostas ${f.dig} algarismo${f.dig > 1 ? 's' : ''}${f.dec ? `, sendo ${f.dec} depois da vírgula` : ''}, um por linha, completando com zeros à esquerda (ex.: ${ex}).`;
 }
 const INSTR_VF = 'Classifique cada item em V (verdadeiro) ou F (falso) e marque na folha de respostas.';
