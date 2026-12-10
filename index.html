@@ -3162,7 +3162,8 @@ function listaInicio() {
   const ordAnos = Object.keys(anos).sort((x, y) => (y === 'Sem data') - (x === 'Sem data') || y.localeCompare(x));
   const abertos = S.anosAbertos || (S.anosAbertos = { [ordAnos[0]]: true });
   const recentes = list.slice(0, 4);
-  return `${list.length > 4 ? `<h2 class="sec-tit">Recentes</h2><div class="grid">${recentes.map(a => cardAval(a, true)).join('')}</div>` : ''}
+  if (!('__recentes' in abertos)) abertos.__recentes = true;
+  return `${list.length > 4 ? `<details class="ano-sec" data-ano="__recentes"${abertos.__recentes ? ' open' : ''}><summary><h2>Recentes</h2><span class="muted small">últimas ${recentes.length} avaliações criadas</span></summary><div class="grid">${recentes.map(a => cardAval(a, true)).join('')}</div></details>` : ''}
     ${ordAnos.map(ano => {
       const ps = anos[ano].sort((x, y) => (x.turmaId ? 0 : 1) - (y.turmaId ? 0 : 1) || x.nome.localeCompare(y.nome, 'pt-BR'));
       const n = ps.reduce((s, P) => s + P.avals.length, 0);
