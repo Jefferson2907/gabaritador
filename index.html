@@ -78,6 +78,7 @@ input[type=checkbox],input[type=radio]{width:auto;margin:0 6px 0 0;accent-color:
 .ano-sec[open]>summary::before{transform:rotate(90deg)}
 .ano-sec>summary h2{margin:0;font-size:20px}
 .ano-acoes{margin:0 0 12px;gap:8px}
+.warn-t{color:#9a5b00}
 .pt-lab{display:flex;flex-direction:column;gap:6px;margin-top:10px}
 .sel-al{margin:4px 0 10px;padding:8px 10px;border:1px solid #e3e0d8;border-radius:10px}
 .sel-al>summary{cursor:pointer}
@@ -616,14 +617,21 @@ function layoutCabecalho(aval) {
   const numW = 13 + 10 * dx;               // rótulo + 10 bolhas
   const colW = 11 + (temNumLin ? 10 : 5) * dx + 5;  // "Q.12" + bolhas + espaço
   const empilhado = n > 30 || (temNumLin && n > 15); // muitas linhas: nº de chamada em cima, questões embaixo
-  const cols = empilhado ? Math.max(1, Math.ceil(n / 25)) : Math.max(1, Math.ceil(n / 15));
-  const rows = Math.max(1, Math.ceil(n / cols));
+  let cols = empilhado ? Math.max(1, Math.ceil(n / 25)) : Math.max(1, Math.ceil(n / 15));
+  let rows = Math.max(1, Math.ceil(n / cols));
   let innerW = empilhado ? Math.max(numW, cols * colW - 5) : numW + 9 + cols * colW - 5;
   const numsC = col ? numsDe(aval, E) : [], g = NUMG.cab, blW = col ? arrumaBlocos(numsC, 0, 170, 0, g).w : 0;
   // numéricas ao lado das outras questões quando cabem numa fileira; senão, embaixo
   const innerObjW = innerW, lw = col ? arrumaBlocos(numsC, 0, 1000, 0, g) : null;
   const lado = !!lw && lw.nLin === 1 && innerW + 9 + lw.w <= 170;
   if (lado) innerW += 9 + lw.w;
+  else if (col && numsC.length && !empilhado && n > 8) {
+    // numéricas embaixo: espalha as outras questões em mais colunas (até a largura do quadro) para o quadro não ficar alto demais
+    const maxCols = Math.max(1, Math.floor((164 - numW - 9 + 5) / colW));
+    cols = Math.max(cols, Math.min(maxCols, Math.ceil(n / 8)));
+    rows = Math.max(1, Math.ceil(n / cols));
+    innerW = numW + 9 + cols * colW - 5;
+  }
   const W = Math.max(innerW + 22, 112, blW + 22);     // largura mínima para caber a instrução do topo
   const bx0 = 105 - W / 2, bx1 = 105 + W / 2, by0 = 50;
   const cy0 = by0 + 17;                    // primeira linha de conteúdo (rótulos das letras)
@@ -1693,7 +1701,7 @@ function buildCadernoCab(jsPDF, a, ctx) {
       alts.forEach((ls, j) => {
         put(lineH(fa) + extraH(ls[0]));
         const yl = y + 3.3 + ((ls[0] && ls[0].up) || 0);
-        txt(LETRAS[j].toLowerCase() + ')', x() + 0.5, yl, fa, 'bold'); txt('(    )', x() + 4.6, yl, fa * 0.85);
+        txt(SUBL[j] + ')', x() + 0.5, yl, fa, 'bold'); txt('(    )', x() + 4.6, yl, fa * 0.85);
         ls.forEach((l, k) => { if (k) put(lineH(fa) + extraH(l)); drawRichLine(doc, l, x() + IND + 1, y + 3.3, fa); adv(lineH(fa) + extraH(l)); });
         adv(0.6);
       });
@@ -3442,7 +3450,7 @@ function viewAvalEditBanco(a) {
         ${turmas().length ? '' : '<a href="#turma-nova" class="small">cadastrar turma</a>'}</label>
       ${selPasta(a)}
       <label>Valor da prova<input type="number" step="0.5" min="0" data-a="valor" value="${a.valor}"></label>
-      <label class="span2">Folha de respostas<select data-a="folha"><option value="cabecalho"${a.folha === 'cabecalho' ? ' selected' : ''}>No cabeçalho da 1ª página do caderno (até ${SHEET.maxQCab} questões)</option><option value="pagina"${a.folha !== 'cabecalho' ? ' selected' : ''}>Separada, numa página própria</option></select></label>
+      <label class="span2">Folha de respostas<select data-a="folha"><option value="cabecalho"${a.folha === 'cabecalho' ? ' selected' : ''}>No cabeçalho da 1ª página do caderno (até ${SHEET.maxQCab} questões)</option><option value="pagina"${a.folha !== 'cabecalho' ? ' selected' : ''}>Separada, numa página própria</option></select>${a.folha === 'cabecalho' && !folhaNoCabecalho(a) ? '<span class="small warn-t">Não coube no cabeçalho: vai sair numa página separada.</span>' : ''}</label>
       ${selNumFolha(a)}
       <div class="checks"><label class="inl small"><input type="checkbox" data-a="embQ"${a.embQ ? ' checked' : ''}> Embaralhar a ordem das questões em cada versão</label>
         <label class="inl small"><input type="checkbox" data-a="embA"${a.embA ? ' checked' : ''}> Embaralhar as alternativas em cada versão</label>
@@ -3537,7 +3545,7 @@ function tabFolhas(a, t) {
       ${co.modo === 'versao' ? `<div class="form-grid two-c"><label>Quantas versões diferentes<input type="number" min="1" max="4000" id="cad-nv" value="${co.nv || a.ultimasVersoes || 1}"></label>
         <label>Cópias de cada versão<input type="number" min="1" max="200" id="cad-copias" value="${co.copias || 1}"></label></div>
         <p class="muted small" style="margin-top:-6px">Ex.: 30 versões × 1 cópia = cada aluno recebe uma prova diferente. Os códigos vão de ${esc(a.codigo || '…')}.1 até ${esc(a.codigo || '…')}.${co.nv || a.ultimasVersoes || 1}.</p>` : ''}
-      ${folhaNoCabecalho(a) ? '<p class="muted small">A folha de respostas está no cabeçalho da 1ª página de cada caderno, com a versão já marcada. Para corrigir, fotografe a 1ª página.</p>' : ''}
+      ${folhaNoCabecalho(a) ? '<p class="muted small">A folha de respostas está no cabeçalho da 1ª página de cada caderno, com a versão já marcada. Para corrigir, fotografe a 1ª página.</p>' : a.folha === 'cabecalho' ? `<p class="small warn-t">A folha de respostas não coube no cabeçalho desta prova e vai sair numa página separada no fim de cada caderno${numColunas(a) && linhasDe(a).temNum ? ' (as numéricas com caixa ocupam mais espaço; para caber, em Editar escolha "Uma linha de bolhas por algarismo")' : ''}.</p>` : ''}
       ${caixaAdaptadas(a, co, al)}
       <label class="inl small"><input type="checkbox" id="cad-duplex"${co.duplex ? ' checked' : ''}> Vou imprimir frente e verso</label>
       <p class="muted small" style="margin:2px 0 0 22px">Assim cada caderno e cada folha de respostas começam numa folha de papel nova.</p>
