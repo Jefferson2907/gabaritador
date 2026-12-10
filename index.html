@@ -79,6 +79,10 @@ input[type=checkbox],input[type=radio]{width:auto;margin:0 6px 0 0;accent-color:
 .ano-sec>summary h2{margin:0;font-size:20px}
 .ano-acoes{margin:0 0 12px;gap:8px}
 .pt-lab{display:flex;flex-direction:column;gap:6px;margin-top:10px}
+.sel-al{margin:4px 0 10px;padding:8px 10px;border:1px solid #e3e0d8;border-radius:10px}
+.sel-al>summary{cursor:pointer}
+.sel-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:2px 12px;max-height:340px;overflow:auto}
+.tag.sm{font-size:10px;padding:1px 6px}
 .pasta-card.prof .pasta-ico{color:#8a5a00;background:#fbf0d9}
 .pasta-card.ano .pasta-ico{color:#fff;background:#0e6b5c}
 .pasta-card.ano h3{font-size:22px}
@@ -3405,6 +3409,17 @@ function viewEscolhaModo() {
         <p>A prova já está pronta em outro lugar (Word, Google Docs…). Você só informa o número de questões e as respostas certas de cada versão.</p></button>
     </div>`;
 }
+// ---------- imprimir só para alguns alunos (ex.: recuperação) ----------
+// a escolha vale para o caderno e para as folhas por aluno; cada aluno mantém a versão da sua posição na chamada
+function selAlunos(a) { const m = S.selAlunos || (S.selAlunos = {}); return m[a.id] || null; }
+const alunoMarcado = (a, x) => { const s = selAlunos(a); return !s || s.includes(x.n); };
+function caixaSelAlunos(a, al) {
+  const k = al.filter(x => alunoMarcado(a, x)).length;
+  const tag = pf => pf ? ` <span class="tag sm">${pf === 'ampliada' ? 'ampliada' : pf === 'adaptada' ? 'adaptada' : 'adaptada + ampliada'}</span>` : '';
+  return `<details class="sel-al"${S.selAberto ? ' open' : ''}><summary>Alunos: <b>${k} de ${al.length}</b> ${k === al.length ? '<span class="muted small">(todos — clique para escolher só alguns)</span>' : '<span class="muted small">(só os marcados)</span>'}</summary>
+    <div class="row" style="gap:6px;margin:8px 0"><button class="btn ghost sm" data-act="sel-al-todos">Marcar todos</button><button class="btn ghost sm" data-act="sel-al-nenhum">Desmarcar todos</button></div>
+    <div class="sel-grid">${al.map(x => `<label class="inl small"><input type="checkbox" data-selal="${x.n}"${alunoMarcado(a, x) ? ' checked' : ''}> ${String(x.n).padStart(2, '0')} ${esc(x.nome)}${tag(perfilAluno(x))}</label>`).join('')}</div></details>`;
+}
 function selPasta(a) {
   const ps = pastasProf();
   if (!ps.length && !a.pastaId) return '';
@@ -3518,6 +3533,7 @@ function tabFolhas(a, t) {
         <label><input type="radio" name="cadmodo" value="versao"${co.modo === 'versao' ? ' checked' : ''}> Versões numeradas <span class="muted small">(você escolhe quantas; cada caderno sai com o código da sua versão)</span></label>
         <label class="${al.length ? '' : 'dis'}"><input type="radio" name="cadmodo" value="alunos"${co.modo === 'alunos' ? ' checked' : ''}${al.length ? '' : ' disabled'}> Um caderno por aluno, cada um com uma versão diferente <span class="muted small">${al.length ? `(${al.length} alunos, com nome e nº já preenchidos)` : '(associe uma turma)'}</span></label>
       </div>
+      ${co.modo === 'alunos' ? caixaSelAlunos(a, al) : ''}
       ${co.modo === 'versao' ? `<div class="form-grid two-c"><label>Quantas versões diferentes<input type="number" min="1" max="4000" id="cad-nv" value="${co.nv || a.ultimasVersoes || 1}"></label>
         <label>Cópias de cada versão<input type="number" min="1" max="200" id="cad-copias" value="${co.copias || 1}"></label></div>
         <p class="muted small" style="margin-top:-6px">Ex.: 30 versões × 1 cópia = cada aluno recebe uma prova diferente. Os códigos vão de ${esc(a.codigo || '…')}.1 até ${esc(a.codigo || '…')}.${co.nv || a.ultimasVersoes || 1}.</p>` : ''}
@@ -3543,6 +3559,7 @@ function tabFolhas(a, t) {
           <option value="sorteio"${o.versoes === 'sorteio' ? ' selected' : ''}>Sortear</option>
           <option value="branco"${o.versoes === 'branco' ? ' selected' : ''}>Não marcar — aluno marca a versão</option></select></label>` : ''}
       ${!isBanco(a) && a.versoes > 1 && o.modo === 'branco' ? '<p class="muted small">Nas folhas em branco o aluno marca a versão da prova.</p>' : ''}
+      ${o.modo === 'alunos' && al.length ? caixaSelAlunos(a, al) : ''}
       ${isBanco(a) && o.modo === 'alunos' ? '<p class="muted small">Cada folha sai com a versão do aluno (a mesma do caderno por aluno).</p>' : ''}
       ${isBanco(a) && o.modo === 'branco' ? '<p class="muted small">Folhas em branco não têm versão; na correção você informa o código da prova do aluno.</p>' : ''}
       <button class="btn primary big" data-act="pdf">Baixar PDF das folhas</button>
@@ -4216,6 +4233,12 @@ function bindView() {
       if (el.dataset.f === 'anulada') { a.questoes[+el.closest('tr').dataset.q].anulada = el.checked; S.dirty = true; render(); }
     }
     if (el.name === 'modo') { S.sheetOpts.modo = el.value; render(); }
+    if (el.dataset.selal != null) {
+      const a = Store.get(S.route.slice(5)) || {}, al = alunosDe(a), m = S.selAlunos || (S.selAlunos = {});
+      const cur = new Set(m[a.id] || al.map(x => x.n)), n = +el.dataset.selal;
+      if (el.checked) cur.add(n); else cur.delete(n);
+      m[a.id] = cur.size === al.length ? null : [...cur]; S.selAberto = true; render();
+    }
     if (el.id === 'bf-disc') { S.bancoFiltro.disc = el.value; render(); }
     if (el.id === 'bf-dif') { S.bancoFiltro.dif = el.value; render(); }
     if (el.id === 'bf-tipo') { S.bancoFiltro.tipo = el.value; render(); }
@@ -4453,6 +4476,8 @@ async function act(name, b, e) {
     }
     case 'pdf': await gerarPdf(a); break;
     case 'caderno': await gerarCaderno(a); break;
+    case 'sel-al-todos': (S.selAlunos = S.selAlunos || {})[a.id] = null; S.selAberto = true; render(); break;
+    case 'sel-al-nenhum': (S.selAlunos = S.selAlunos || {})[a.id] = []; S.selAberto = true; render(); break;
     case 'gab-prof': await gerarGabProf(a); break;
     case 'moodle': await baixarMoodle(a); break;
     case 'modo': {
@@ -4849,9 +4874,11 @@ async function gerarCaderno(a) {
   garantirCodigo(a);
   if (co.modo === 'alunos') {
     copias = alunosDe(a).map((x, i) => {
+      if (!alunoMarcado(a, x)) return null;
       const pf = perfilAluno(x), v = perfilAdapt(pf) ? ADAPT + i : i;
       return { v, nome: x.nome, numero: x.n, folha: !cab || !!pf, codigo: codigoCopia(a, v, i), perfil: pf };
-    });
+    }).filter(Boolean);
+    if (!copias.length) { toast('Marque pelo menos um aluno.', true); return; }
   } else {
     const nv = Math.max(1, co.nv || a.ultimasVersoes || 1);
     const nc = Math.max(1, Math.min(200, co.copias || 1));
@@ -4912,11 +4939,14 @@ async function gerarPdf(a) {
   if (o.modo === 'alunos') {
     const al = alunosDe(a);
     sheets = al.map((x, i) => {
+      if (!alunoMarcado(a, x)) return null;
       const versao = isBanco(a) ? (perfilAdapt(perfilAluno(x)) ? ADAPT + i : i) : a.versoes > 1 ? (o.versoes === 'alternar' ? i % a.versoes : o.versoes === 'sorteio' ? Math.floor(Math.random() * a.versoes) : null) : null;
-      return { titulo: a.titulo, info, nome: x.nome, numero: x.n, turmaNome: t ? t.nome : '', versao, codigo: codigoCopia(a, isBanco(a) || a.versoes > 1 ? versao : 0, i) };
-    });
+      return { titulo: a.titulo, info, nome: x.nome, numero: x.n, turmaNome: t ? t.nome : '', versao, codigo: codigoCopia(a, isBanco(a) || a.versoes > 1 ? versao : 0, i), i };
+    }).filter(Boolean);
+    if (!sheets.length) { toast('Marque pelo menos um aluno.', true); return; }
+    const nVf = Math.max(...sheets.filter(x => x.versao != null && !ehAdapt(x.versao)).map(x => x.i + 1), 0);
     // as folhas por aluno também criam versões (uma por aluno): registra para a correção aceitá-las
-    if (isBanco(a) && (a.ultimasVersoes || 0) < sheets.length) { a.ultimasVersoes = sheets.length; const d = Store.get(a.id); if (d) Store.put(a.id, Object.assign({}, d, { ultimasVersoes: sheets.length, codigo: a.codigo })); }
+    if (isBanco(a) && (a.ultimasVersoes || 0) < nVf) { a.ultimasVersoes = nVf; const d = Store.get(a.id); if (d) Store.put(a.id, Object.assign({}, d, { ultimasVersoes: nVf, codigo: a.codigo })); }
   } else {
     sheets = Array.from({ length: o.copias }, () => ({ titulo: a.titulo, info, nome: '', numero: null, versao: null, turmaNome: t ? t.nome : '', codigo: isBanco(a) || a.versoes > 1 ? a.codigo : a.codigo + '.0' }));
   }
