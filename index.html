@@ -80,6 +80,10 @@ input[type=checkbox],input[type=radio]{width:auto;margin:0 6px 0 0;accent-color:
 .ano-acoes{margin:0 0 12px;gap:8px}
 .pt-lab{display:flex;flex-direction:column;gap:6px;margin-top:10px}
 .pasta-card.prof .pasta-ico{color:#8a5a00;background:#fbf0d9}
+.pasta-card.ano .pasta-ico{color:#fff;background:#0e6b5c}
+.pasta-card.ano h3{font-size:22px}
+button.pasta-card.nova{font:inherit;text-align:left;cursor:pointer;border-style:dashed;background:transparent}
+.pasta-card.nova .pasta-ico{width:38px;height:38px;justify-content:center;align-items:center;font-size:22px;padding:0}
 .aval-card:hover{transform:translateY(-2px);border-color:#cfccc2}
 .aval-card h3{margin:10px 0 2px;font-size:17px}
 .ac-top{display:flex;justify-content:space-between;align-items:center}
@@ -3116,6 +3120,7 @@ function render() {
   else if (r.startsWith('editar-')) html = viewAvalEdit(r.slice(7));
   else if (r.startsWith('aval-')) html = viewAval(r.slice(5));
   else if (r.startsWith('pasta-')) html = viewPasta(decodeURIComponent(r.slice(6)));
+  else if (r.startsWith('ano-')) html = viewAno(decodeURIComponent(r.slice(4)));
   else html = viewInicio();
   $('#main').innerHTML = banner + html;
   bindView();
@@ -3193,17 +3198,24 @@ function listaInicio() {
   const abertos = S.anosAbertos || (S.anosAbertos = { [ordAnos[0]]: true });
   if (!('__recentes' in abertos)) abertos.__recentes = true;
   const recentes = list.slice(0, 4);
-  const ordT = { turma: 0, pasta: 1, sem: 2 };
   return `${list.length > 4 ? `<details class="ano-sec" data-ano="__recentes"${abertos.__recentes ? ' open' : ''}><summary><h2>Recentes</h2><span class="muted small">últimas ${recentes.length} avaliações criadas</span></summary><div class="grid">${recentes.map(a => cardAval(a, true)).join('')}</div></details>` : ''}
-    ${ordAnos.map(ano => {
-      const ps = (anos[ano] || []).sort((x, y) => ordT[x.tipo] - ordT[y.tipo] || x.nome.localeCompare(y.nome, 'pt-BR'));
-      const n = ps.reduce((s, P) => s + P.avals.length, 0);
-      const real = ano !== 'Sem data';
-      return `<details class="ano-sec" data-ano="${esc(ano)}"${abertos[ano] ? ' open' : ''}><summary><h2>${esc(ano)}</h2><span class="muted small">${ps.length} pasta${ps.length === 1 ? '' : 's'} · ${n} avaliaç${n === 1 ? 'ão' : 'ões'}</span></summary>
-        ${real ? `<div class="row ano-acoes"><button class="btn ghost sm" data-act="nova-pasta" data-ano="${esc(ano)}">+ Nova pasta</button><button class="btn ghost sm" data-act="nova-turma-ano" data-ano="${esc(ano)}">+ Cadastrar turma</button></div>` : ''}
-        ${ps.length ? `<div class="grid">${ps.map(cardPasta).join('')}</div>` : '<p class="muted small">Nenhuma pasta neste ano ainda. Cadastre as turmas ou crie uma pasta.</p>'}</details>`;
-    }).join('')}
-    <div class="row" style="margin-top:18px"><button class="btn ghost sm" data-act="novo-ano">+ Adicionar ano</button></div>`;
+    <details class="ano-sec" data-ano="__anos"${abertos.__anos !== false ? ' open' : ''}><summary><h2>Anos letivos</h2><span class="muted small">${ordAnos.length} ano${ordAnos.length === 1 ? '' : 's'}</span></summary>
+    <div class="grid">${ordAnos.map(ano => cardAno(ano, anos[ano] || [])).join('')}
+      <button class="card pasta-card nova" data-act="novo-ano"><span class="pasta-ico">+</span><div><h3>Adicionar ano</h3><div class="muted small">para preparar as turmas do próximo ano</div></div></button></div></details>`;
+}
+function cardAno(ano, ps) {
+  const n = ps.reduce((s, P) => s + P.avals.length, 0), nt = ps.filter(P => P.tipo === 'turma').length, np = ps.filter(P => P.tipo === 'pasta').length;
+  const det = [nt ? `${nt} turma${nt === 1 ? '' : 's'}` : '', np ? `${np} pasta${np === 1 ? '' : 's'}` : '', `${n} avaliaç${n === 1 ? 'ão' : 'ões'}`].filter(Boolean).join(' · ');
+  return `<a class="card pasta-card ano" href="#ano-${encodeURIComponent(ano)}"><span class="pasta-ico">${ICO_PASTA}</span><div><h3>${esc(ano)}</h3><div class="muted small">${det}</div></div></a>`;
+}
+function viewAno(ano) {
+  S.pastaTurma = ''; S.pastaProf = '';
+  const ordT = { turma: 0, pasta: 1, sem: 2 };
+  const ps = pastasAval().filter(P => P.ano === ano).sort((x, y) => ordT[x.tipo] - ordT[y.tipo] || x.nome.localeCompare(y.nome, 'pt-BR'));
+  const n = ps.reduce((s, P) => s + P.avals.length, 0), real = ano !== 'Sem data';
+  return `<div class="head"><div><a href="#inicio" class="back">← Avaliações</a><h1>${esc(ano)}</h1><p class="muted">${ps.length} pasta${ps.length === 1 ? '' : 's'} · ${n} avaliaç${n === 1 ? 'ão' : 'ões'}</p></div>
+    ${real ? `<div class="row"><button class="btn ghost" data-act="nova-pasta" data-ano="${esc(ano)}">+ Nova pasta</button><button class="btn primary" data-act="nova-turma-ano" data-ano="${esc(ano)}">+ Cadastrar turma</button></div>` : ''}</div>
+    ${ps.length ? `<div class="grid">${ps.map(cardPasta).join('')}</div>` : '<div class="empty card"><p>Nenhuma pasta neste ano ainda.</p><p class="muted small">Cadastre as turmas do ano ou crie uma pasta (ex.: Listas de exercícios, Recuperações).</p></div>'}`;
 }
 function viewInicio() {
   S.pastaTurma = ''; S.pastaProf = '';
@@ -3222,7 +3234,7 @@ function viewPasta(key) {
   const info = P.tipo === 'turma' ? ` · <a href="#turma-${P.turmaId}">lista da turma</a>`
     : P.tipo === 'pasta' ? ' · pasta criada por você' : ' · para mover uma avaliação, escolha a turma ou a pasta ao editá-la';
   const acoes = P.tipo === 'pasta' ? `<button class="btn ghost" data-act="ren-pasta" data-id="${P.pastaId}">Renomear</button><button class="btn ghost danger-t" data-act="del-pasta" data-id="${P.pastaId}">Excluir pasta</button>` : '';
-  return `<div class="head"><div><a href="#inicio" class="back">← Avaliações</a><h1><span class="muted">${esc(P.ano)} /</span> ${esc(P.nome)}</h1>
+  return `<div class="head"><div><a href="#ano-${encodeURIComponent(P.ano)}" class="back">← ${esc(P.ano)}</a><h1><span class="muted">${esc(P.ano)} /</span> ${esc(P.nome)}</h1>
       <p class="muted">${P.avals.length} avaliaç${P.avals.length === 1 ? 'ão' : 'ões'}${info}</p></div>
     <div class="row">${acoes}<button class="btn primary" data-act="nova-aval">+ Nova avaliação ${P.tipo === 'sem' ? '' : 'nesta ' + (P.tipo === 'turma' ? 'turma' : 'pasta')}</button></div></div>
     ${ord.length ? `<div class="grid">${ord.map(a => cardAval(a, P.tipo !== 'turma')).join('')}</div>` : `<div class="empty card"><p>Nenhuma avaliação nesta pasta ainda.</p>${P.tipo === 'pasta' ? '<p class="muted small">Para trazer uma avaliação para cá, abra a avaliação, clique em Editar e escolha esta pasta.</p>' : ''}</div>`}`;
@@ -4336,11 +4348,11 @@ async function act(name, b, e) {
       const dentro = avals().filter(a => a.pastaId === P.id);
       if (!await ask(`Excluir a pasta "${P.nome}"?` + (dentro.length ? ` As ${dentro.length} avaliação(ões) dela não serão apagadas: voltam para a pasta da turma (ou "Sem turma") do ano delas.` : ''), 'Excluir pasta')) return;
       dentro.forEach(a => { const c = Object.assign({}, a); delete c.pastaId; Store.put(c.id, c); });
-      Store.del(P.id); toast('Pasta excluída.'); go('inicio'); break;
+      Store.del(P.id); toast('Pasta excluída.'); go('ano-' + encodeURIComponent(String(P.ano))); break;
     }
     case 'novo-ano': pedirTexto('Adicionar ano', 'Ano letivo', 'ex.: ' + (new Date().getFullYear() + 1), String(new Date().getFullYear() + 1), v => {
       if (!/^20\d\d$/.test(v)) { toast('Digite o ano com 4 algarismos, ex.: 2027.', true); return false; }
-      Store.put('ano-' + v, { kind: 'anoletivo', id: 'ano-' + v, ano: v }); (S.anosAbertos = S.anosAbertos || {})[v] = true; render();
+      Store.put('ano-' + v, { kind: 'anoletivo', id: 'ano-' + v, ano: v }); go('ano-' + v);
     }); break;
     case 'nova-turma-ano': S.draft = null; S.turmaAno = b.dataset.ano; S.voltarInicio = true; go('turma-nova'); break;
     case 'duplicar': {
@@ -4383,7 +4395,7 @@ async function act(name, b, e) {
       const d = { kind: 'turma', id: t.id, nome: t.nome.trim(), alunos: t.alunos };
       if (t.ano) d.ano = String(t.ano);
       Store.put(t.id, d); S.dirty = false; S.draft = null; toast('Turma salva.');
-      if (S.voltarInicio && d.ano) { S.voltarInicio = false; (S.anosAbertos = S.anosAbertos || {})[d.ano] = true; go('inicio'); } else go('turmas');
+      if (S.voltarInicio && d.ano) { S.voltarInicio = false; go('ano-' + d.ano); } else go('turmas');
       break;
     }
     case 'del-turma': {
