@@ -65,6 +65,18 @@ input[type=checkbox],input[type=radio]{width:auto;margin:0 6px 0 0;accent-color:
 .banner.soft{background:var(--acc-bg);border-color:#c7e3d9;color:#0b4d42}
 .tag{display:inline-block;font-size:11.5px;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:var(--acc);background:var(--acc-bg);padding:2px 8px;border-radius:20px}
 .aval-card{text-decoration:none;color:inherit;display:block;transition:.15s}
+.pasta-card{text-decoration:none;color:inherit;display:flex;gap:12px;align-items:flex-start;transition:.15s}
+.pasta-card:hover{transform:translateY(-2px);border-color:#cfccc2}
+.pasta-card h3{margin:0 0 4px}
+.pasta-ico{color:#0e6b5c;background:#e6f2ef;border-radius:10px;padding:8px;display:flex;flex:none}
+.busca-av{width:100%;max-width:520px;margin:0 0 18px}
+.sec-tit{font-size:15px;margin:4px 0 10px;color:#555}
+.ano-sec{margin:22px 0 6px}
+.ano-sec>summary{cursor:pointer;list-style:none;display:flex;align-items:baseline;gap:12px;margin-bottom:12px;padding-bottom:6px;border-bottom:1px solid #e3e0d8}
+.ano-sec>summary::-webkit-details-marker{display:none}
+.ano-sec>summary::before{content:'▸';color:#888;transition:.15s}
+.ano-sec[open]>summary::before{transform:rotate(90deg)}
+.ano-sec>summary h2{margin:0;font-size:20px}
 .aval-card:hover{transform:translateY(-2px);border-color:#cfccc2}
 .aval-card h3{margin:10px 0 2px;font-size:17px}
 .ac-top{display:flex;justify-content:space-between;align-items:center}
@@ -3089,33 +3101,93 @@ function render() {
   else if (r.startsWith('turma-')) html = viewTurmaEdit(r.slice(6));
   else if (r.startsWith('editar-')) html = viewAvalEdit(r.slice(7));
   else if (r.startsWith('aval-')) html = viewAval(r.slice(5));
+  else if (r.startsWith('pasta-')) html = viewPasta(decodeURIComponent(r.slice(6)));
   else html = viewInicio();
   $('#main').innerHTML = banner + html;
   bindView();
 }
 
 // ---------- início ----------
-function viewInicio() {
-  const list = avals();
-  const cards = list.map(a => {
-    const res = resDoc(a.id), n = Object.keys(res.alunos).length;
-    const tot = alunosDe(a).length;
-    const notas = Object.values(res.alunos).map(rec => grade(a, rec).pts);
-    const media = notas.length ? notas.reduce((x, y) => x + y, 0) / notas.length : null;
-    const t = a.turmaId && Store.get(a.turmaId);
-    return `<a class="card aval-card" href="#aval-${a.id}">
+// ---------- pastas: ano → turma ----------
+function anoDe(a) {
+  if (a.data && /^\d{4}/.test(a.data)) return a.data.slice(0, 4);
+  const m = String(a.turmaId || '').match(/^t-(\d{4})/);
+  if (m) return m[1];
+  return a.criada ? String(new Date(a.criada).getFullYear()) : 'Sem data';
+}
+const turmaOk = a => !!(a.turmaId && Store.get(a.turmaId));
+const pastaKey = a => anoDe(a) + '~' + (turmaOk(a) ? a.turmaId : 'sem');
+function pastasAval() {
+  const m = new Map();
+  avals().forEach(a => {
+    const k = pastaKey(a);
+    if (!m.has(k)) { const t = turmaOk(a) && Store.get(a.turmaId); m.set(k, { key: k, ano: anoDe(a), turmaId: t ? t.id : '', nome: t ? t.nome : 'Sem turma', avals: [] }); }
+    m.get(k).avals.push(a);
+  });
+  return [...m.values()];
+}
+function cardAval(a, comTurma) {
+  const res = resDoc(a.id), n = Object.keys(res.alunos).length;
+  const tot = alunosDe(a).length;
+  const notas = Object.values(res.alunos).map(rec => grade(a, rec).pts);
+  const media = notas.length ? notas.reduce((x, y) => x + y, 0) / notas.length : null;
+  const t = comTurma && turmaOk(a) && Store.get(a.turmaId);
+  return `<a class="card aval-card" href="#aval-${a.id}">
       <div class="ac-top"><span class="tag">${esc(a.disciplina || 'Avaliação')}</span>${a.data ? `<span class="muted small">${esc(fmtData(a.data))}</span>` : ''}</div>
       <h3>${esc(a.titulo || 'Sem título')}</h3>
       <div class="muted small">${t ? esc(t.nome) + ' · ' : ''}${a.questoes.length} questões · vale ${fmt2(totalPts(a))}</div>
       <div class="ac-stats"><div><b>${n}${tot ? '<span>/' + tot + '</span>' : ''}</b><small>corrigidas</small></div><div><b>${media == null ? '–' : fmt(media)}</b><small>média</small></div></div>
       ${tot ? `<div class="bar"><i style="width:${Math.min(100, 100 * n / tot)}%"></i></div>` : ''}
     </a>`;
-  }).join('');
+}
+const ICO_PASTA = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.2l2 2.2h8.8A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></svg>';
+function cardPasta(P) {
+  const corr = P.avals.reduce((s, a) => s + Object.keys(resDoc(a.id).alunos).length, 0);
+  const datas = P.avals.map(a => a.data).filter(Boolean).sort();
+  return `<a class="card pasta-card" href="#pasta-${encodeURIComponent(P.key)}"><span class="pasta-ico">${ICO_PASTA}</span><div>
+    <h3>${esc(P.nome)}</h3><div class="muted small">${P.avals.length} avaliaç${P.avals.length === 1 ? 'ão' : 'ões'} · ${corr} folha${corr === 1 ? '' : 's'} corrigida${corr === 1 ? '' : 's'}${datas.length ? ' · última em ' + fmtData(datas[datas.length - 1]) : ''}</div></div></a>`;
+}
+const normBusca = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+function listaInicio() {
+  const list = avals();
+  if (!list.length) return emptyState();
+  const q = normBusca(S.buscaAv || '').trim();
+  if (q) {
+    const achou = list.filter(a => q.split(/\s+/).every(w => normBusca([a.titulo, a.disciplina, turmaOk(a) ? Store.get(a.turmaId).nome : '', anoDe(a), a.codigo].join(' ')).includes(w)));
+    return achou.length ? `<p class="muted small">${achou.length} avaliaç${achou.length === 1 ? 'ão encontrada' : 'ões encontradas'}</p><div class="grid">${achou.map(a => cardAval(a, true)).join('')}</div>`
+      : '<p class="muted">Nenhuma avaliação encontrada.</p>';
+  }
+  const anos = {};
+  pastasAval().forEach(P => (anos[P.ano] = anos[P.ano] || []).push(P));
+  const ordAnos = Object.keys(anos).sort((x, y) => (y === 'Sem data') - (x === 'Sem data') || y.localeCompare(x));
+  const abertos = S.anosAbertos || (S.anosAbertos = { [ordAnos[0]]: true });
+  const recentes = list.slice(0, 4);
+  return `${list.length > 4 ? `<h2 class="sec-tit">Recentes</h2><div class="grid">${recentes.map(a => cardAval(a, true)).join('')}</div>` : ''}
+    ${ordAnos.map(ano => {
+      const ps = anos[ano].sort((x, y) => (x.turmaId ? 0 : 1) - (y.turmaId ? 0 : 1) || x.nome.localeCompare(y.nome, 'pt-BR'));
+      const n = ps.reduce((s, P) => s + P.avals.length, 0);
+      return `<details class="ano-sec" data-ano="${esc(ano)}"${abertos[ano] ? ' open' : ''}><summary><h2>${esc(ano)}</h2><span class="muted small">${ps.length} pasta${ps.length === 1 ? '' : 's'} · ${n} avaliaç${n === 1 ? 'ão' : 'ões'}</span></summary>
+        <div class="grid">${ps.map(cardPasta).join('')}</div></details>`;
+    }).join('')}`;
+}
+function viewInicio() {
+  S.pastaTurma = '';
   return `<div class="head"><div><h1>Avaliações</h1><p class="muted">Monte a prova, imprima e corrija fotografando — ou digitando o código na grade.</p></div>
     <div class="row"><div class="row nowrap codbusca"><input id="cod-in" placeholder="Código da prova (ex.: 482913.5)" inputmode="decimal"><button class="btn" data-act="grade-cod">Corrigir</button></div>
     <button class="btn primary" data-act="nova-aval">+ Nova avaliação</button></div></div>
-    ${list.length ? `<div class="grid">${cards}</div>` : emptyState()}
+    ${avals().length > 1 ? `<input id="busca-av" class="busca-av" type="search" placeholder="Procurar avaliação por título, disciplina, turma ou ano…" value="${esc(S.buscaAv || '')}">` : ''}
+    <div id="lista-av">${listaInicio()}</div>
     <div class="backup muted small">Cópia de segurança dos seus dados: <button class="linkbtn" data-act="exportar">Exportar (.json)</button> · <label class="linkbtn">Importar<input type="file" accept=".json,application/json" id="imp-file" hidden></label></div>`;
+}
+function viewPasta(key) {
+  const P = pastasAval().find(x => x.key === key);
+  if (!P) { S.pastaTurma = ''; return `<div class="empty card"><p>Esta pasta está vazia.</p><a class="btn" href="#inicio">Voltar às avaliações</a></div>`; }
+  S.pastaTurma = P.turmaId;
+  const ord = P.avals.slice().sort((x, y) => (y.data || '').localeCompare(x.data || '') || (y.criada || 0) - (x.criada || 0));
+  return `<div class="head"><div><a href="#inicio" class="back">← Avaliações</a><h1><span class="muted">${esc(P.ano)} /</span> ${esc(P.nome)}</h1>
+      <p class="muted">${P.avals.length} avaliaç${P.avals.length === 1 ? 'ão' : 'ões'}${P.turmaId ? ` · <a href="#turma-${P.turmaId}">lista da turma</a>` : ' · para mover uma avaliação para a pasta de uma turma, escolha a turma ao editá-la'}</p></div>
+    <button class="btn primary" data-act="nova-aval">+ Nova avaliação${P.turmaId ? ' nesta turma' : ''}</button></div>
+    <div class="grid">${ord.map(a => cardAval(a, false)).join('')}</div>`;
 }
 function emptyState() {
   const temTurma = turmas().length;
@@ -3206,7 +3278,7 @@ function setNQ(a, n) {
 }
 function viewAvalEdit(id) {
   if (!S.draft) {
-    if (id === 'nova') { S.draft = novaAval(); history.replaceState(null, '', '#editar-nova'); }
+    if (id === 'nova') { S.draft = novaAval(); if (S.novaNaTurma && Store.get(S.novaNaTurma)) S.draft.turmaId = S.novaNaTurma; S.novaNaTurma = ''; history.replaceState(null, '', '#editar-nova'); }
     else { const a = Store.get(id); if (!a) return notFound(); S.draft = JSON.parse(JSON.stringify(a)); }
   }
   const a = S.draft;
@@ -3319,7 +3391,7 @@ function viewAval(id) {
   if (S.tab === 'folhas') body = tabFolhas(a, t);
   else if (S.tab === 'resultados') body = tabResultados(a, res);
   else body = tabCorrigir(a);
-  return `<div class="head"><div><a href="#inicio" class="back">← Avaliações</a><h1>${esc(a.titulo || 'Sem título')}</h1>
+  return `<div class="head"><div><a href="#pasta-${encodeURIComponent(pastaKey(a))}" class="back">← ${esc(anoDe(a))} / ${esc(turmaOk(a) ? Store.get(a.turmaId).nome : 'Sem turma')}</a><h1>${esc(a.titulo || 'Sem título')}</h1>
       <p class="muted">${[a.disciplina, t && t.nome, a.data && fmtData(a.data), a.questoes.length + ' questões', 'vale ' + fmt2(totalPts(a)), !isBanco(a) && a.versoes > 1 ? a.versoes + ' versões' : '', isBanco(a) && a.codigo ? 'código ' + a.codigo : ''].filter(Boolean).map(esc).join(' · ')}</p></div>
     <div class="row nowrap"><button class="btn ghost" data-act="duplicar" data-id="${a.id}" title="Usar esta prova em outra turma">Duplicar</button><a class="btn ghost" href="#editar-${a.id}">${isBanco(a) ? 'Editar prova' : 'Editar gabarito'}</a></div></div>
     <div class="tabs">${tabs.map(([k, l]) => `<button class="${S.tab === k ? 'on' : ''}" data-tab="${k}">${l}</button>`).join('')}</div>
@@ -4017,10 +4089,13 @@ function renderQueue(a) {
 }
 
 // ---------- eventos ----------
+// lembra quais anos estão abertos na tela de avaliações
+document.addEventListener('toggle', e => { const d = e.target; if (d.classList && d.classList.contains('ano-sec')) (S.anosAbertos = S.anosAbertos || {})[d.dataset.ano] = d.open; }, true);
 function bindView() {
   const main = $('#main');
   main.oninput = e => {
     const el = e.target;
+    if (el.id === 'busca-av') { S.buscaAv = el.value; $('#lista-av').innerHTML = listaInicio(); return; }
     if (el.id === 't-alunos' || el.id === 't-nome') {
       S.dirty = true;
       if (el.id === 't-nome') S.draft.nome = el.value;
@@ -4201,7 +4276,7 @@ function bindView() {
 async function act(name, b, e) {
   const a = S.route.startsWith('aval-') ? Store.get(S.route.slice(5)) : null;
   switch (name) {
-    case 'nova-aval': S.draft = null; go('editar-nova'); break;
+    case 'nova-aval': S.draft = null; S.novaNaTurma = S.pastaTurma || ''; go('editar-nova'); break;
     case 'duplicar': {
       const a = Store.get(b.dataset.id); if (!a) return;
       const ts = turmas().filter(t => t.id !== a.turmaId);
